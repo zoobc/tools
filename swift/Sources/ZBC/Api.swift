@@ -348,6 +348,7 @@ struct Got {
 final class Taker: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let done = DispatchSemaphore(value: 0), lock = NSLock()
     private var got = Got(), finished = false
+    private static let noHttp = "an answer that is no HTTP"
 
     static func ask(_ method: String, _ url: URL, _ headers: [(String, String)], _ body: [UInt8]?, seconds: Double) -> Got {
         var req = URLRequest(url: url)
@@ -373,7 +374,7 @@ final class Taker: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         guard let h = response as? HTTPURLResponse else { return }
         #if !canImport(FoundationNetworking)
         // Apple's URLSession takes bytes that are no HTTP/1 for the body of an answer 200 without a header; every answer of a node has one
-        if h.allHeaderFields.isEmpty { locked { got.failure = .broke("an answer that is no HTTP") }; return }
+        if h.allHeaderFields.isEmpty { locked { got.failure = .broke(Taker.noHttp) }; return }
         #endif
         locked { got.take(status: h.statusCode) { h.value(forHTTPHeaderField: $0) } }
     }
@@ -399,6 +400,9 @@ final class Taker: NSObject, URLSessionDataDelegate, @unchecked Sendable {
                              NSURLErrorBadURL].contains(e.code)
                 got.failure = e.code == NSURLErrorTimedOut ? .timedOut : never ? .neverConnected(e.localizedDescription) : .broke(e.localizedDescription)
             }
+            #if !canImport(FoundationNetworking)
+            if got.failure == nil && got.data.starts(with: Array("HTTP/".utf8)) { got.failure = .broke(Taker.noHttp) }   // the same, of a head it could not read
+            #endif
             defer { finished = true }
             return !finished
         }

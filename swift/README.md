@@ -12,7 +12,9 @@ in a release build, much slower in debug) and verifies by the node's own rule, w
 (`../spec/signing.md` 1a). HTTP is `URLSession` on Apple systems. On Linux it is libcurl, on which Foundation's `URLSession` runs there: `Curl.swift` calls the library
 that Foundation has loaded, because `URLSession` there ends the whole program at a chunked answer with a trailer. Nothing more has to be installed
 for it; in a program linked statically, where it is not found, `URLSession` is asked. Either way no redirect is followed, an answer is asked for that is not
-compressed (`Accept-Encoding: identity`) and read up to 4 MiB. Swift 5.9 or newer; macOS 12 / iOS 15 or newer; Linux with the
+compressed (`Accept-Encoding: identity`) and read up to 4 MiB. Apple's `URLSession` keeps three
+things to itself: it asks a second time for what is only read when the connection breaks (never for a transaction that is sent), it refuses an answer that names both a transfer
+coding and a length, and it does not say when a chunked answer lacks its last chunk. Swift 5.9 or newer; macOS 12 / iOS 15 or newer; Linux with the
 swift.org toolchain.
 
 ```

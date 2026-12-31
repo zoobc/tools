@@ -279,12 +279,19 @@ final class SaidAndAnsweredTests: XCTestCase {
         defer { node.stop() }
         let whole = ok + "Content-Length: \(size)\r\n\r\n" + info, chunk = ok + "Transfer-Encoding: chunked\r\n\r\n" + hex + "\r\n" + info + "\r\n"
         let chunkedAnd = { (length: String) in chunk.replacingOccurrences(of: "\r\n\r\n", with: "\r\nContent-Length: \(length)\r\n\r\n") + "0\r\n\r\n" }   // its chunks count, not the length
-        for good in [whole, chunk + "0\r\n\r\n", chunkedAnd("\(size + 9)"), chunkedAnd(T.rep("9", 23)), ok + "\r\n" + info, "HTTP/1.1 100 Continue\r\n\r\n" + whole, "HTTP/1.1 103 Early Hints\r\nLink: </a>\r\nContent-Length: 3\r\n\r\n" + whole,
+        #if canImport(FoundationNetworking)
+        let both = [chunkedAnd("\(size + 9)"), chunkedAnd(T.rep("9", 23))], noEnd = [chunk]
+        #else
+        // Apple's URLSession decides these two itself and says no word about it: an answer with a coding and a length is refused (the outcome
+        // is unknown then), and a chunked answer that ends after a whole chunk is whole
+        let both: [String] = [], noEnd: [String] = []
+        #endif
+        for good in both + [whole, chunk + "0\r\n\r\n", ok + "\r\n" + info, "HTTP/1.1 100 Continue\r\n\r\n" + whole, "HTTP/1.1 103 Early Hints\r\nLink: </a>\r\nContent-Length: 3\r\n\r\n" + whole,
                      chunk + "0\r\nX-After: 1\r\nContent-Length: 5\r\nHTTP/1.1: 500\r\n\r\n"] {
             raw = good
             XCTAssertEqual(try Client(api: node.url).signingRule().genesisHash, Enc.unhex(genesis)!, good.debugDescription)
         }
-        for bad in [ok + "Content-Length: \(size + 1)\r\n\r\n" + info, ok + "Content-Length: 9223372036854775808\r\n\r\n" + info, ok + "Content-Length: \(T.rep("9", 23))\r\n\r\n" + info, chunk, chunk + "0\r\n", ok + "Transfer-Encoding: chunked\r\n\r\nfff\r\n" + info, ok + "Transfer-Encoding: gzip\r\n\r\n" + info, ok + "Transfer-Encoding: gzip, chunked\r\n\r\n" + hex + "\r\n" + info + "\r\n0\r\n\r\n", "HTTP/1.1 100 Continue\r\n\r\n", ""] {
+        for bad in noEnd + [ok + "Content-Length: \(size + 1)\r\n\r\n" + info, ok + "Content-Length: 9223372036854775808\r\n\r\n" + info, ok + "Content-Length: \(T.rep("9", 23))\r\n\r\n" + info, chunk + "0\r\n", ok + "Transfer-Encoding: chunked\r\n\r\nfff\r\n" + info, ok + "Transfer-Encoding: gzip\r\n\r\n" + info, ok + "Transfer-Encoding: gzip, chunked\r\n\r\n" + hex + "\r\n" + info + "\r\n0\r\n\r\n", "HTTP/1.1 100 Continue\r\n\r\n", ""] {
             raw = bad
             node.forget()
             XCTAssertEqual(refusal { _ = try Client(api: node.url).signingRule() }.code, 3, bad.debugDescription)

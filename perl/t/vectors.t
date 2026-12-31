@@ -1175,6 +1175,7 @@ subtest 'https is asked only of a server whose certificate was checked' => sub {
         my $known = File::Temp->new;
         print {$known} IO::Socket::SSL::Utils::PEM_cert2string($ca); $known->flush;
         local $ENV{SSL_CERT_FILE} = $known->filename;
+        IO::Socket::SSL::default_ca('');   # HTTP::Tiny 0.089 and later asks it, and it looks once in a process: a zbc-cli is a process of its own
         $node = StandIn->new($answer, cert => $cert, key => $key);
         ($rc, $out) = run_cli([@pay, '--api', $node->url]);
         same([$rc, scalar $node->posted], [0, 1], 'a server with a certificate of a known authority is asked and takes the submission') or diag $out;
