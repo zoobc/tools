@@ -1,0 +1,239 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "description": "The commands that send no transaction, besides sign-message, verify-message and decrypt-message (cli-contract.md 4). Parameters and options as in transactions/README.md; `section`: what each does.",
+  "helpers": [
+    {
+      "command": "registration-proof",
+      "description": "Make a gateway's or relay's key proof for a registration another account sends (no transaction)",
+      "params": [
+        {
+          "name": "kind",
+          "kind": "string",
+          "required": true,
+          "help": "gateway or relay"
+        },
+        {
+          "name": "owner",
+          "kind": "address",
+          "required": true,
+          "help": "the account that sends the registration"
+        },
+        {
+          "name": "domain",
+          "kind": "string",
+          "required": true,
+          "help": "the domain the registration names"
+        },
+        {
+          "name": "url",
+          "kind": "string",
+          "required": true,
+          "help": "the url the registration names"
+        },
+        {
+          "name": "gateway_key",
+          "kind": "string",
+          "required": false,
+          "help": "for a relay: the gateway it serves (ZBG_ address or 64 hex); empty for a gateway",
+          "default": ""
+        },
+        {
+          "name": "registered_privkey",
+          "kind": "privkey",
+          "required": false,
+          "help": "the gateway's (or relay's) private key: ZBC_REGISTERED_KEY, or '-' for standard input",
+          "env": "ZBC_REGISTERED_KEY",
+          "default": ""
+        }
+      ],
+      "options": [],
+      "section": "commands.md 12.1"
+    },
+    {
+      "command": "sender-list-entry",
+      "description": "The entry (hash) and the two row names of a sender on a holder's list, computed here",
+      "params": [
+        {
+          "name": "holder",
+          "kind": "string",
+          "required": true,
+          "help": "the list's account"
+        },
+        {
+          "name": "sender",
+          "kind": "string",
+          "required": true,
+          "help": "the sender's account"
+        }
+      ],
+      "options": [
+        "chain"
+      ],
+      "section": "commands.md 12.2"
+    },
+    {
+      "command": "block-entry",
+      "description": "The entry (hash) of a sender on a holder's lines, computed here",
+      "params": [
+        {
+          "name": "holder",
+          "kind": "string",
+          "required": true,
+          "help": "the lines' account"
+        },
+        {
+          "name": "sender",
+          "kind": "string",
+          "required": true,
+          "help": "the sender's account"
+        }
+      ],
+      "options": [
+        "chain"
+      ],
+      "section": "commands.md 12.2"
+    },
+    {
+      "command": "sender-list-check",
+      "description": "Would the next block accept a payment from this sender to this account? (its sender list)",
+      "params": [
+        {
+          "name": "recipient",
+          "kind": "string",
+          "required": true,
+          "help": "the account paid"
+        },
+        {
+          "name": "sender",
+          "kind": "string",
+          "required": true,
+          "help": "the account that would send"
+        }
+      ],
+      "options": [
+        "chain"
+      ],
+      "section": "commands.md 12.3"
+    },
+    {
+      "command": "block-check",
+      "description": "Would the next block let this sender's transaction reach this account? (its lines)",
+      "params": [
+        {
+          "name": "recipient",
+          "kind": "string",
+          "required": true,
+          "help": "the account it reaches"
+        },
+        {
+          "name": "sender",
+          "kind": "string",
+          "required": true,
+          "help": "the account that would send"
+        },
+        {
+          "name": "type",
+          "kind": "string",
+          "required": false,
+          "help": "the transaction type number",
+          "default": "1"
+        }
+      ],
+      "options": [
+        "chain"
+      ],
+      "section": "commands.md 12.3"
+    },
+    {
+      "command": "sender-list-show",
+      "description": "Show an account's sender list (mode, counts, entries)",
+      "params": [
+        {
+          "name": "account",
+          "kind": "string",
+          "required": true,
+          "help": "the list's account"
+        }
+      ],
+      "options": [
+        "chain",
+        "test"
+      ],
+      "section": "commands.md 12.4"
+    },
+    {
+      "command": "block-show",
+      "description": "Show an account's blocking lines",
+      "params": [
+        {
+          "name": "account",
+          "kind": "string",
+          "required": true,
+          "help": "the lines' account"
+        }
+      ],
+      "options": [
+        "chain",
+        "test"
+      ],
+      "section": "commands.md 12.4"
+    },
+    {
+      "command": "storage-duty",
+      "description": "Show a registry node's counted missed storage rounds and their charges",
+      "params": [
+        {
+          "name": "node",
+          "kind": "string",
+          "required": false,
+          "help": "node id, ZNK_ name or key hash, 64 hex (default: the node the API runs on)",
+          "default": ""
+        }
+      ],
+      "options": [
+        "node"
+      ],
+      "section": "commands.md 12.5"
+    },
+    {
+      "command": "cancel-pending",
+      "description": "Ask the node to drop YOUR pending transaction (signed; local to that node)",
+      "params": [
+        {
+          "name": "sender_privkey",
+          "kind": "privkey",
+          "required": true,
+          "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+        },
+        {
+          "name": "transaction_hash",
+          "kind": "string",
+          "required": true,
+          "help": "hash of your pending transaction (64 hex)"
+        }
+      ],
+      "options": [],
+      "section": "commands.md 12.6"
+    },
+    {
+      "command": "verify-wallet-notice",
+      "description": "Check the chain's wallet.release notice in a node's answer: set and signed by the wallet publisher (no node asked)",
+      "params": [
+        {
+          "name": "publisher",
+          "kind": "string",
+          "required": true,
+          "help": "the chain's pinned wallet publisher (ZBC_, or 72 / 64 hex): never an account a node names"
+        },
+        {
+          "name": "answer_file",
+          "kind": "string",
+          "required": true,
+          "help": "a file holding the node's answer to GET /api/v1/accounts/<publisher>/datasets/own/wallet.release"
+        }
+      ],
+      "options": [],
+      "section": "commands.md 12.7"
+    }
+  ]
+}

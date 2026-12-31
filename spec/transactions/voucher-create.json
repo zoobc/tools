@@ -1,0 +1,92 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "CreateVoucher",
+  "type": 63,
+  "command": "voucher-create",
+  "binary": null,
+  "description": "Make 1 to 100 vouchers in one transaction, each held under a fresh claim key and claimed once before its end.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "message",
+    "qr-file"
+  ],
+  "needs_node": false,
+  "custom": "voucher_create",
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "count",
+      "kind": "uint32",
+      "required": true,
+      "help": "how many vouchers",
+      "min": 1,
+      "max": 100
+    },
+    {
+      "name": "amount",
+      "kind": "int64",
+      "required": true,
+      "help": "per voucher, atomic: ZBC (at least 10000000 = 0.1 ZBC), or units of the token (a multiple of its step)",
+      "min": 0
+    },
+    {
+      "name": "lifetime_blocks",
+      "kind": "uint32",
+      "required": true,
+      "help": "blocks until a voucher ends and goes back to you (30 days is 172800)",
+      "min": 1,
+      "max": 2102400
+    },
+    {
+      "name": "token_id",
+      "kind": "int64",
+      "required": false,
+      "help": "what the vouchers hold: 0 = ZBC, or a genesis coin's or user token's id",
+      "default": "0"
+    }
+  ],
+  "body": [
+    {
+      "name": "lifetime_blocks",
+      "encoding": "u32le",
+      "from": "lifetime_blocks"
+    },
+    {
+      "name": "count",
+      "encoding": "u16le",
+      "from": "count"
+    },
+    {
+      "name": "token_id",
+      "encoding": "u64le",
+      "from": "token_id",
+      "when": "token_id != 0"
+    },
+    {
+      "name": "entries",
+      "encoding": "custom",
+      "from": "entries",
+      "computed": "per voucher: its claim key's 32-byte public key ‖ amount u64le"
+    }
+  ],
+  "example": {
+    "count": "2",
+    "amount": "10000000",
+    "lifetime_blocks": "172800",
+    "token_id": "0"
+  },
+  "notes": [
+    "commands.md 4.1: the QR texts, the file they are written to BEFORE anything is signed, what the node's answer does to that file.",
+    "The claim keys are drawn at random on every run; commands.json has transactions of the C++ tool with their claim seeds."
+  ],
+  "rules": [],
+  "vector": {
+    "file": "commands.json"
+  }
+}

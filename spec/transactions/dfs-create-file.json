@@ -50,5 +50,6 @@
     "path": "/docs/hello.txt",
     "content_file": "<a file containing the 12 bytes 'hello zoobc\\n'>"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
 }

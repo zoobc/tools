@@ -11,19 +11,24 @@ on:
 jobs:
   vectors-match-reference:
     runs-on: ubuntu-latest
+    container: ubuntu:26.04   # OpenSSL 3.5 (ML-DSA-44): the runner's own Ubuntu has an older one
     steps:
       - uses: actions/checkout@v4
       - name: Dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build libsodium-dev libssl-dev libsecp256k1-dev
+          apt-get update
+          apt-get install -y --no-install-recommends g++ git ca-certificates python3 python3-cryptography cmake ninja-build libsodium-dev libssl-dev libsecp256k1-dev
       - name: Build the C++ reference
         run: cmake -S cpp -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
       - name: Transaction descriptions are what the script writes
         run: |
           python3 scripts/write-spec-transactions.py
-          git diff --exit-code -- spec/transactions
+          git diff --exit-code -- spec/transactions spec/helpers.json
       - name: Vectors are what the C++ tools print
         run: python3 scripts/make-vectors.py --bin build --check
+      - name: The check of the ports' command lines passes for the C++ zbc-cli itself
+        run: python3 scripts/check-commands-cli.py build/zbc-cli
+      - name: The node-key vectors are what the script computes
+        run: python3 scripts/make-node-key-vectors.py --check
       - name: The documents' formulas reproduce the vectors
-        run: pip3 install --quiet cryptography && python3 scripts/check-spec-formulas.py
+        run: python3 scripts/check-spec-formulas.py

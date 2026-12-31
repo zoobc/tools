@@ -36,7 +36,8 @@
       "name": "value",
       "kind": "string",
       "required": true,
-      "help": "value"
+      "help": "value",
+      "min_bytes": 1
     }
   ],
   "body": [
@@ -58,5 +59,6 @@
   },
   "notes": [
     "Node 0.6.0: the body is property and value only; the setter and subject accounts that used to follow are gone (the envelope carries both)."
-  ]
+  ],
+  "rules": []
 }

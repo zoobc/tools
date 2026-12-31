@@ -4,7 +4,7 @@
   "type": 258,
   "command": "update-node",
   "binary": "zbc-node-update",
-  "description": "Change a node registration's locked balance.",
+  "description": "Change a node registration's locked balance, or the node's key (typed node keys).",
   "sender_key": "sender_privkey",
   "recipient": "none",
   "options": [
@@ -24,13 +24,22 @@
       "name": "node_privkey",
       "kind": "privkey",
       "required": true,
-      "help": "the node's private key"
+      "help": "the node: its private key (64 hex; ed25519:<64 hex> on a chain with typed node keys), or the proof line ZBCNODE1:... its installer wrote (typed node keys; nothing secret); in a key change the node's ZNK_ name will do",
+      "env": "ZBC_NODE_KEY"
     },
     {
       "name": "locked_balance",
       "kind": "int64",
       "required": true,
-      "help": "new stake (atomic)"
+      "help": "new stake (atomic); in a key change the present stake, or 0 for a node that locks nothing",
+      "min": 0
+    },
+    {
+      "name": "new_node_privkey",
+      "kind": "privkey",
+      "required": false,
+      "help": "typed node keys only, to change the node's key: the new key as ed25519:<64 hex>, or the proof line ZBCNODE1:... made with the new key for this owner. The replaced key can never be used again. ZBC_NEW_NODE_KEY is read only for @env",
+      "env": "ZBC_NEW_NODE_KEY"
     }
   ],
   "body": [
@@ -56,6 +65,9 @@
     "locked_balance": "200000000000"
   },
   "notes": [
-    "zbc-node-update takes (node_privkey, owner_privkey, new_locked_balance)."
-  ]
+    "zbc-node-update takes (node_privkey, owner_privkey, new_locked_balance).",
+    "On a chain with typed node keys the body differs: ../node-keys.md 4.",
+    "new_node_privkey changes the node's key: ../node-keys.md 9. It is no part of the body on a chain with bare node keys."
+  ],
+  "rules": []
 }

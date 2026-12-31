@@ -1,0 +1,63 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "QueueAttendance",
+  "type": 59,
+  "command": "queue-attendance",
+  "binary": null,
+  "description": "A queued node proves that it is online in this window.",
+  "sender_key": "node_privkey",
+  "recipient": "none",
+  "options": [
+    "message",
+    "encrypt"
+  ],
+  "needs_node": false,
+  "custom": null,
+  "params": [
+    {
+      "name": "node_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key (64 hex). Named node_privkey: ZBC_KEY does not apply; '@env' = ZBC_NODE_KEY, '-' = standard input",
+      "env": "ZBC_NODE_KEY"
+    },
+    {
+      "name": "block_height",
+      "kind": "uint32",
+      "required": true,
+      "help": "height of a block at most 120 blocks old",
+      "min": 0
+    },
+    {
+      "name": "block_hash",
+      "kind": "hex32",
+      "required": true,
+      "help": "that block's hash"
+    }
+  ],
+  "body": [
+    {
+      "name": "block_height",
+      "encoding": "u32le",
+      "from": "block_height"
+    },
+    {
+      "name": "block_hash",
+      "encoding": "hex",
+      "from": "block_hash",
+      "size": 32
+    }
+  ],
+  "example": {
+    "block_height": "1000",
+    "block_hash": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+  },
+  "notes": [
+    "Typed node keys only: the node's own account sends it (../node-keys.md 5), without an escrow.",
+    "It is the one command a node's own account may pay for: the default fee applies and a fee given is sent (a queued node pays from its stake)."
+  ],
+  "rules": [],
+  "vector": {
+    "key": "ed25519:2222222222222222222222222222222222222222222222222222222222222222"
+  }
+}

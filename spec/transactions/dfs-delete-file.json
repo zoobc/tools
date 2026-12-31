@@ -1,10 +1,10 @@
 {
   "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
-  "name": "CancelLongevity",
-  "type": 53,
-  "command": "cancel-longevity",
-  "binary": "zbc-cancel-longevity",
-  "description": "Cancel a longevity sponsorship you created; the remainder is refunded.",
+  "name": "DFSDeleteFile",
+  "type": 520,
+  "command": "dfs-delete-file",
+  "binary": "zbc-dfs-delete-file",
+  "description": "Delete an on-chain file of yours; each payer of its deposit gets its unused part back.",
   "sender_key": "sender_privkey",
   "recipient": "none",
   "options": [
@@ -21,23 +21,24 @@
       "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
     },
     {
-      "name": "target_tx_id",
-      "kind": "int64",
+      "name": "path",
+      "kind": "string",
       "required": true,
-      "help": "the sponsored transaction's int64 id"
+      "help": "absolute path of a file you created"
     }
   ],
   "body": [
     {
-      "name": "target_tx_id",
-      "encoding": "u64le",
-      "from": "target_tx_id"
+      "name": "path",
+      "encoding": "str32",
+      "from": "path"
     }
   ],
   "example": {
-    "target_tx_id": "-1234567890123456789"
+    "path": "/docs/hello.txt"
   },
   "notes": [
-    "No zbc-cli subcommand."
-  ]
+    "commands.md 1: the path begins with /."
+  ],
+  "rules": []
 }

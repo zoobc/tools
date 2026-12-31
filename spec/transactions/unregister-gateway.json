@@ -39,5 +39,6 @@
   },
   "notes": [
     "zbc-gateway-unregister names its first field owner_privkey."
-  ]
+  ],
+  "rules": []
 }

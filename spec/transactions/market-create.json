@@ -37,7 +37,8 @@
       "kind": "int64",
       "required": false,
       "help": "rent deposit (atomic)",
-      "default": "0"
+      "default": "0",
+      "min": 0
     }
   ],
   "body": [
@@ -62,5 +63,6 @@
     "quote_token": "0",
     "deposit": "100000000"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
 }

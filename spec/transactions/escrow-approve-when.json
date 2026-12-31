@@ -1,0 +1,103 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "ApproveEscrowWhen",
+  "type": 68,
+  "command": "escrow-approve-when",
+  "binary": null,
+  "description": "Approver: let the chain approve an escrow when a fact is proved.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "message",
+    "encrypt",
+    "chain"
+  ],
+  "needs_node": false,
+  "custom": "escrow_fact",
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "escrow_hash",
+      "kind": "hex32",
+      "required": true,
+      "help": "the escrowed transaction's hash"
+    },
+    {
+      "name": "until_height",
+      "kind": "uint32",
+      "required": true,
+      "help": "the last block the trigger waits in",
+      "min": 0
+    },
+    {
+      "name": "fact",
+      "kind": "string",
+      "required": true,
+      "help": "height | event | app | payment | escrow"
+    },
+    {
+      "name": "a",
+      "kind": "string",
+      "required": true,
+      "help": "height: the block; event: its id; app: its id; payment: the coin (0 = ZBC, else a token id); escrow: the other escrowed transaction's hash"
+    },
+    {
+      "name": "b",
+      "kind": "string",
+      "required": false,
+      "help": "event: the value; app: the winner (empty = a draw); payment: the least amount, atomic",
+      "default": ""
+    },
+    {
+      "name": "c",
+      "kind": "string",
+      "required": false,
+      "help": "payment: the payer",
+      "default": ""
+    },
+    {
+      "name": "d",
+      "kind": "string",
+      "required": false,
+      "help": "payment: the payee",
+      "default": ""
+    }
+  ],
+  "body": [
+    {
+      "name": "escrow_hash",
+      "encoding": "hex",
+      "from": "escrow_hash",
+      "size": 32
+    },
+    {
+      "name": "until_height",
+      "encoding": "u32le",
+      "from": "until_height"
+    },
+    {
+      "name": "fact",
+      "encoding": "custom",
+      "from": "fact",
+      "computed": "u8 1 to 5, then the fact's fields: commands.md 7"
+    }
+  ],
+  "example": {
+    "escrow_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+    "until_height": "200000",
+    "fact": "payment",
+    "a": "0",
+    "b": "100000000",
+    "c": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I",
+    "d": "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX"
+  },
+  "notes": [
+    "commands.md 7."
+  ],
+  "rules": []
+}

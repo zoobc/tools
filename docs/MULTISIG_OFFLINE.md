@@ -77,8 +77,11 @@ zbc-multisig-offline prepare \
 
 - `--genesis-hash <64 hex>` instead of `--api` binds the package to a chain with no network at all.
 - `--type N --body-hex HEX [--recipient ADDR]` instead of `--to/--amount` for another inner type.
-- `--inner-fee` sets the most the multisig account pays (default 0.1 ZBC); `--message` adds up to
-  256 bytes of text to the inner transaction.
+- `--inner-fee` sets the most the multisig account pays. Without it, `prepare --api` asks the node
+  the price and takes the higher of that and 0.1 ZBC; above 5 ZBC it stops and asks for the option.
+  With `--genesis-hash` it takes 0.1 ZBC and says so when the transaction is long enough to cost
+  more. Every participant signs this fee, so it cannot be changed after the first signature.
+- `--message` adds up to 256 bytes of text to the inner transaction.
 - The same participants, threshold and nonce always give the same multisig address.
 
 The result reports `multisig_address`: fund it with the amount plus the inner fee before you

@@ -1,0 +1,50 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "ClaimVoucher",
+  "type": 64,
+  "command": "voucher-claim",
+  "binary": null,
+  "description": "Claim a voucher from its QR text into an account; the voucher pays the fee.",
+  "sender_key": "voucher_qr",
+  "recipient": "none",
+  "options": [
+    "create-tx-id",
+    "chain"
+  ],
+  "needs_node": false,
+  "custom": "voucher_claim",
+  "params": [
+    {
+      "name": "voucher_qr",
+      "kind": "voucher",
+      "required": true,
+      "help": "the voucher's QR text, ZBCV1:<8 hex>:<64 hex>: '-' reads standard input, '@env' or nothing reads ZBC_VOUCHER",
+      "env": "ZBC_VOUCHER"
+    },
+    {
+      "name": "receiver",
+      "kind": "address",
+      "required": true,
+      "help": "the account that receives"
+    }
+  ],
+  "body": [
+    {
+      "name": "create_tx_id",
+      "encoding": "custom",
+      "from": "create_tx_id",
+      "computed": "u64le: the id of the CreateVoucher, as the node lists it"
+    }
+  ],
+  "example": {
+    "receiver": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I"
+  },
+  "notes": [
+    "commands.md 4.2. The voucher's own key signs; the envelope's recipient is the receiver. It asks a node and does not run --offline.",
+    "Its vectors are in commands.json."
+  ],
+  "rules": [],
+  "vector": {
+    "file": "commands.json"
+  }
+}

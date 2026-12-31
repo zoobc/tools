@@ -30,13 +30,15 @@
       "name": "fire_height",
       "kind": "int64",
       "required": true,
-      "help": "future block height"
+      "help": "future block height",
+      "min": 0
     },
     {
       "name": "amount",
       "kind": "int64",
       "required": true,
-      "help": "atomic ZBC locked now"
+      "help": "atomic ZBC locked now",
+      "min": 0
     },
     {
       "name": "event_id",
@@ -70,5 +72,6 @@
     "amount": "100000000",
     "event_id": ""
   },
-  "notes": []
+  "notes": [],
+  "rules": []
 }

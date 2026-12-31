@@ -1,0 +1,48 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "SetupAccountDataset",
+  "type": 3,
+  "command": "sender-list-mode",
+  "binary": null,
+  "description": "Switch your sender list: accept only its senders, refuse its senders, or off.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [],
+  "needs_node": false,
+  "custom": "sender_list",
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "mode",
+      "kind": "string",
+      "required": true,
+      "help": "accept, refuse or off"
+    }
+  ],
+  "body": [
+    {
+      "name": "property",
+      "encoding": "custom",
+      "from": "property",
+      "computed": "str32 'senders:mode'"
+    },
+    {
+      "name": "value",
+      "encoding": "custom",
+      "from": "value",
+      "computed": "str32 the mode; empty for off"
+    }
+  ],
+  "example": {
+    "mode": "accept"
+  },
+  "notes": [
+    "commands.md 10. The mode off is type 259 (RemoveAccountDataset)."
+  ],
+  "rules": []
+}

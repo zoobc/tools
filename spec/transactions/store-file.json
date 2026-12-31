@@ -9,10 +9,12 @@
   "recipient": "none",
   "options": [
     "message",
-    "encrypt"
+    "encrypt",
+    "private",
+    "allow"
   ],
   "needs_node": false,
-  "custom": null,
+  "custom": "store_file",
   "params": [
     {
       "name": "sender_privkey",
@@ -22,41 +24,44 @@
     },
     {
       "name": "file_root",
-      "kind": "hex32",
+      "kind": "string",
       "required": true,
-      "help": "manifest root hash"
+      "help": "'auto' (computed here), or the manifest root (64 hex) as the upload route returns it"
     },
     {
       "name": "total_size",
       "kind": "int64",
       "required": true,
-      "help": "file size in bytes"
+      "help": "file size in bytes: above (count - 1) MiB and at most count MiB, count = the number of pieces",
+      "min": 0
     },
     {
       "name": "piece_size",
       "kind": "uint32",
       "required": true,
-      "help": "piece size in bytes"
+      "help": "piece size in bytes: 1048576 (1 MiB)",
+      "min": 0
     },
     {
       "name": "deposit",
       "kind": "int64",
       "required": true,
-      "help": "rent deposit (atomic)"
+      "help": "rent deposit (atomic): at least one period's rent",
+      "min": 0
     },
     {
       "name": "piece_ids",
       "kind": "hexbytes",
       "required": true,
-      "help": "piece id hashes concatenated, n x 32 bytes"
+      "help": "piece id hashes concatenated, count x 32 bytes"
     }
   ],
   "body": [
     {
       "name": "file_root",
-      "encoding": "hex",
+      "encoding": "custom",
       "from": "file_root",
-      "size": 32
+      "computed": "32 bytes: SHA3-256('ZBC-STORED-FILE' (15 ASCII bytes) ‖ the manifest root (32) ‖ u8 36 ‖ the sender's 36-byte account ‖ the access block exactly as the body ends with it (nothing when there is none)); the manifest root = SHA3-256(piece_size u32le ‖ total_size u64le ‖ piece_ids)"
     },
     {
       "name": "total_size",
@@ -83,14 +88,29 @@
       "name": "piece_ids",
       "encoding": "hex",
       "from": "piece_ids"
+    },
+    {
+      "name": "access",
+      "encoding": "custom",
+      "from": "access",
+      "computed": "nothing without --private and --allow; else u8 flags (bit0 = --private, bit1 = an allow list follows), then with --allow: u8 count ‖ per address: u8 length ‖ the typed address bytes, in the order given"
     }
   ],
   "example": {
-    "file_root": "6c5beca714ada4bf85aabae8eb3bd2ecb43d29e6554e88adcccd2c6f2c269cbd",
-    "total_size": "4096",
-    "piece_size": "2048",
+    "file_root": "auto",
+    "total_size": "1500000",
+    "piece_size": "1048576",
     "deposit": "100000000",
     "piece_ids": "11111111111111111111111111111111111111111111111111111111111111112222222222222222222222222222222222222222222222222222222222222222"
   },
-  "notes": []
+  "notes": [
+    "Rule stored_file_size_bound: piece_size must be 1048576, piece_ids a non-empty multiple of 32 bytes of at most 100000 pieces, and (count - 1) x 1048576 < total_size <= count x 1048576. Anything else is a usage error.",
+    "Rule stored_file_owner_root: the body's first 32 bytes are the owner-bound root, not the manifest root. file_root is 'auto' (or 'AUTO'), or the manifest root as 64 hex, which must equal the one computed from these pieces (usage error otherwise).",
+    "--private: the node serves the pieces to the owner alone. --allow <a,b,...>: also to these accounts, 1 to 16 of them, comma separated (a node's name is refused as everywhere). Neither is encryption. With neither the body carries no access block.",
+    "The output names file_root (the owner-bound root), manifest_root, root_form, piece_count, and access / allow when given."
+  ],
+  "rules": [
+    "stored_file_size_bound",
+    "stored_file_owner_root"
+  ]
 }

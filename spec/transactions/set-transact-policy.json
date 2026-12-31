@@ -1,0 +1,45 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "SetTransactPolicy",
+  "type": 50,
+  "command": "set-transact-policy",
+  "binary": null,
+  "description": "Refuse whole categories of transactions, sent or received.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "message",
+    "encrypt"
+  ],
+  "needs_node": false,
+  "custom": "transact_policy",
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "categories",
+      "kind": "string",
+      "required": true,
+      "help": "comma list of categories to REFUSE: payments,apps,tokens,exchange,data,escrow,node,bridge,governance, or 'none' to allow all"
+    }
+  ],
+  "body": [
+    {
+      "name": "mask",
+      "encoding": "custom",
+      "from": "mask",
+      "computed": "u16le: bit 0 payments, 1 apps, 2 tokens, 3 exchange, 4 data, 5 escrow, 6 node, 7 bridge, 8 governance"
+    }
+  ],
+  "example": {
+    "categories": "apps,exchange"
+  },
+  "notes": [
+    "commands.md 1: 'none' and '0' add nothing; another word is a usage error."
+  ],
+  "rules": []
+}

@@ -1,0 +1,55 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "SendZBCBatch",
+  "type": 257,
+  "command": "send-zbc-batch",
+  "binary": null,
+  "description": "Send ZBC to many recipients from a file, 25 payments in one transaction.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "message",
+    "chain"
+  ],
+  "needs_node": false,
+  "custom": "batch",
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "file",
+      "kind": "file",
+      "required": true,
+      "help": "path of a file of `recipient,amount` lines"
+    }
+  ],
+  "body": [
+    {
+      "name": "count",
+      "encoding": "custom",
+      "from": "count",
+      "computed": "u16le: the payments in this transaction, 1 to 25"
+    },
+    {
+      "name": "payments",
+      "encoding": "custom",
+      "from": "payments",
+      "computed": "per payment: u8 length ‖ the typed address bytes ‖ amount u64le"
+    }
+  ],
+  "example": {
+    "file": "<a file of recipient,amount lines>"
+  },
+  "notes": [
+    "commands.md 3: the file's form, the refusals, the split into transactions, the fee per payment, the one answer.",
+    "Its vectors are in commands.json."
+  ],
+  "rules": [],
+  "vector": {
+    "file": "commands.json"
+  }
+}

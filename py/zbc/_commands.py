@@ -42,7 +42,8 @@ COMMANDS = [
   "example": {
    "object_id": "1111111111111111111111111111111111111111111111111111111111111111"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "AddPrepaidStorage",
@@ -69,7 +70,8 @@ COMMANDS = [
     "name": "amount",
     "kind": "int64",
     "required": True,
-    "help": "atomic ZBC"
+    "help": "atomic ZBC",
+    "min": 0
    }
   ],
   "body": [
@@ -82,7 +84,136 @@ COMMANDS = [
   "example": {
    "amount": "100000000"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
+ },
+ {
+  "name": "OfferReplyAllowance",
+  "type": 70,
+  "command": "allowance-offer",
+  "binary": None,
+  "description": "Offer an account ZBC it may spend only on the fees of its replies to this offer.",
+  "sender_key": "sender_privkey",
+  "recipient": "required",
+  "options": [
+   "message",
+   "encrypt",
+   "chain"
+  ],
+  "needs_node": False,
+  "custom": None,
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "recipient",
+    "kind": "address",
+    "required": True,
+    "help": "the account that may reply"
+   },
+   {
+    "name": "amount",
+    "kind": "int64",
+    "required": True,
+    "help": "atomic ZBC held for the replies' fees; what is left comes back",
+    "min": 1
+   },
+   {
+    "name": "replies",
+    "kind": "uint32",
+    "required": True,
+    "help": "how many replies it pays at most",
+    "min": 1,
+    "max": 100
+   },
+   {
+    "name": "lifetime_blocks",
+    "kind": "uint32",
+    "required": True,
+    "help": "blocks until what is left comes back (30 days is 172800)",
+    "min": 2,
+    "max": 172800
+   }
+  ],
+  "body": [
+   {
+    "name": "amount",
+    "encoding": "u64le",
+    "from": "amount"
+   },
+   {
+    "name": "replies",
+    "encoding": "u16le",
+    "from": "replies"
+   },
+   {
+    "name": "lifetime_blocks",
+    "encoding": "u32le",
+    "from": "lifetime_blocks"
+   }
+  ],
+  "example": {
+   "recipient": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I",
+   "amount": "100000000",
+   "replies": "3",
+   "lifetime_blocks": "172800"
+  },
+  "notes": [],
+  "rules": [],
+  "vector": {
+   "message": "will you come?"
+  }
+ },
+ {
+  "name": "AllowanceReply",
+  "type": 71,
+  "command": "allowance-reply",
+  "binary": None,
+  "description": "Reply to an allowance offer; the offer's allowance pays the fee.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "encrypt"
+  ],
+  "needs_node": False,
+  "custom": "allowance_reply",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "offer_tx_id",
+    "kind": "int64",
+    "required": True,
+    "help": "the id of the OfferReplyAllowance"
+   }
+  ],
+  "body": [
+   {
+    "name": "offer_tx_id",
+    "encoding": "u64le",
+    "from": "offer_tx_id"
+   }
+  ],
+  "example": {
+   "offer_tx_id": "42"
+  },
+  "notes": [
+   "commands.md 5. The node names the recipient (the offer's giver) and the fee; it does not run --offline.",
+   "Its vectors are in commands.json."
+  ],
+  "rules": [],
+  "vector": {
+   "file": "commands.json"
+  }
  },
  {
   "name": "ClaimAppTimeout",
@@ -122,7 +253,8 @@ COMMANDS = [
   "example": {
    "app_id": "5"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "CreateApp",
@@ -149,7 +281,8 @@ COMMANDS = [
     "name": "app_type",
     "kind": "uint8",
     "required": True,
-    "help": "1 tic-tac-toe, 3 connect-4, 6 gomoku, 16 dice, 17 coin flip"
+    "help": "1 tic-tac-toe, 3 connect-4, 6 gomoku, 16 dice, 17 coin flip",
+    "min": 0
    },
    {
     "name": "stake_token",
@@ -161,14 +294,16 @@ COMMANDS = [
     "name": "stake_amount",
     "kind": "int64",
     "required": True,
-    "help": "stake (atomic)"
+    "help": "stake (atomic)",
+    "min": 0
    },
    {
     "name": "seats",
     "kind": "uint8",
     "required": False,
     "help": "2 = player vs player, 1 = solo",
-    "default": "2"
+    "default": "2",
+    "min": 0
    },
    {
     "name": "params_hex",
@@ -228,7 +363,8 @@ COMMANDS = [
   },
   "notes": [
    "zbc-app-create takes (app_type, stake_token, stake_amount, seats, channel) and cannot pass params or an opponent."
-  ]
+  ],
+  "rules": []
  },
  {
   "name": "JoinApp",
@@ -268,7 +404,8 @@ COMMANDS = [
   "example": {
    "app_id": "5"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "AppMove",
@@ -320,7 +457,8 @@ COMMANDS = [
    "app_id": "5",
    "move_hex": "04"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "ResignApp",
@@ -360,7 +498,8 @@ COMMANDS = [
   "example": {
    "app_id": "5"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "SettleApp",
@@ -449,7 +588,8 @@ COMMANDS = [
    "opening_turn": "0",
    "moves": "0,3,1,4,2"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "ApprovalEscrow",
@@ -506,7 +646,8 @@ COMMANDS = [
   },
   "notes": [
    "The tool reports escrowed_transaction_hash and transaction_id (int64 of the escrowed hash) next to its own transaction_hash."
-  ]
+  ],
+  "rules": []
  },
  {
   "name": "RegisterArchival",
@@ -527,7 +668,7 @@ COMMANDS = [
     "name": "owner_privkey",
     "kind": "privkey",
     "required": True,
-    "help": "the signing key (64 hex). Named owner_privkey: ZBC_KEY does not apply, pass it explicitly"
+    "help": "the signing key (64 hex). Named owner_privkey: ZBC_KEY does not apply; '-' = standard input"
    },
    {
     "name": "node_public_key",
@@ -539,13 +680,15 @@ COMMANDS = [
     "name": "domain",
     "kind": "string",
     "required": True,
-    "help": "public domain"
+    "help": "public domain",
+    "min_bytes": 1
    },
    {
     "name": "url",
     "kind": "string",
     "required": True,
-    "help": "public API base URL"
+    "help": "public API base URL",
+    "min_bytes": 1
    }
   ],
   "body": [
@@ -572,7 +715,8 @@ COMMANDS = [
   },
   "notes": [
    "No zbc-cli subcommand."
-  ]
+  ],
+  "rules": []
  },
  {
   "name": "UnregisterArchival",
@@ -593,7 +737,7 @@ COMMANDS = [
     "name": "owner_privkey",
     "kind": "privkey",
     "required": True,
-    "help": "the signing key (64 hex). Named owner_privkey: ZBC_KEY does not apply, pass it explicitly"
+    "help": "the signing key (64 hex). Named owner_privkey: ZBC_KEY does not apply; '-' = standard input"
    },
    {
     "name": "node_public_key",
@@ -614,7 +758,8 @@ COMMANDS = [
   },
   "notes": [
    "No zbc-cli subcommand."
-  ]
+  ],
+  "rules": []
  },
  {
   "name": "AttestEvent",
@@ -641,7 +786,8 @@ COMMANDS = [
     "name": "event_id",
     "kind": "string",
     "required": True,
-    "help": "external event id"
+    "help": "external event id",
+    "min_bytes": 1
    },
    {
     "name": "value",
@@ -666,14 +812,105 @@ COMMANDS = [
    "event_id": "match-2026-09-16",
    "value": "home"
   },
-  "notes": []
+  "notes": [
+   "On a chain with typed node keys a node sends it from its own account, with fee 0 and no escrow (../node-keys.md 5); an ordinary account may send it too, and pays."
+  ],
+  "rules": []
+ },
+ {
+  "name": "SetBlockLines",
+  "type": 66,
+  "command": "block-remove",
+  "binary": None,
+  "description": "Remove lines of your blocking list.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "holder",
+   "chain"
+  ],
+  "needs_node": False,
+  "custom": "block_lines",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "lines",
+    "kind": "string",
+    "required": True,
+    "help": "\"<kind|everything> <everybody|me|address|64-hex entry>\", comma separated"
+   }
+  ],
+  "body": [
+   {
+    "name": "lines",
+    "encoding": "custom",
+    "from": "lines",
+    "computed": "as block-set, with op 0 (remove)"
+   }
+  ],
+  "example": {
+   "lines": "games everybody,games ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I,funds 1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "notes": [
+   "commands.md 11."
+  ],
+  "rules": []
+ },
+ {
+  "name": "SetBlockLines",
+  "type": 66,
+  "command": "block-set",
+  "binary": None,
+  "description": "Write lines of your one blocking list, up to 32 in one transaction.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "holder",
+   "chain"
+  ],
+  "needs_node": False,
+  "custom": "block_lines",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "lines",
+    "kind": "string",
+    "required": True,
+    "help": "\"block|allow <kind|everything> <everybody|me|address>\", comma separated"
+   }
+  ],
+  "body": [
+   {
+    "name": "lines",
+    "encoding": "custom",
+    "from": "lines",
+    "computed": "u8 count ‖ per line: u8 op (1 block, 2 allow) ‖ u8 kind (0 to 11) ‖ u8 who (0 everybody, 1 me, 2 an account) ‖ for an account its 32-byte entry"
+   }
+  ],
+  "example": {
+   "lines": "block games everybody,allow games ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I,block funds me"
+  },
+  "notes": [
+   "commands.md 11. Without a fee given, the default fee is paid once per line."
+  ],
+  "rules": []
  },
  {
   "name": "BurnToken",
   "type": 13,
   "command": "burn-token",
   "binary": "zbc-token-burn",
-  "description": "Burn a token; reclaims backing when redeemable.",
+  "description": "Burn units of a redeemable token: their share of the backing comes back to you. Any other token is refused.",
   "sender_key": "sender_privkey",
   "recipient": "none",
   "options": [
@@ -699,7 +936,8 @@ COMMANDS = [
     "name": "amount",
     "kind": "int64",
     "required": True,
-    "help": "amount (atomic)"
+    "help": "amount (atomic)",
+    "min": 0
    }
   ],
   "body": [
@@ -718,49 +956,8 @@ COMMANDS = [
    "token_id": "123456789",
    "amount": "1000"
   },
-  "notes": []
- },
- {
-  "name": "CancelLongevity",
-  "type": 53,
-  "command": "cancel-longevity",
-  "binary": "zbc-cancel-longevity",
-  "description": "Cancel a longevity sponsorship you created; the remainder is refunded.",
-  "sender_key": "sender_privkey",
-  "recipient": "none",
-  "options": [
-   "message",
-   "encrypt"
-  ],
-  "needs_node": False,
-  "custom": None,
-  "params": [
-   {
-    "name": "sender_privkey",
-    "kind": "privkey",
-    "required": True,
-    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
-   },
-   {
-    "name": "target_tx_id",
-    "kind": "int64",
-    "required": True,
-    "help": "the sponsored transaction's int64 id"
-   }
-  ],
-  "body": [
-   {
-    "name": "target_tx_id",
-    "encoding": "u64le",
-    "from": "target_tx_id"
-   }
-  ],
-  "example": {
-   "target_tx_id": "-1234567890123456789"
-  },
-  "notes": [
-   "No zbc-cli subcommand."
-  ]
+  "notes": [],
+  "rules": []
  },
  {
   "name": "CancelSchedule",
@@ -800,7 +997,8 @@ COMMANDS = [
   "example": {
    "schedule_id": "11"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "CancelTrigger",
@@ -840,7 +1038,8 @@ COMMANDS = [
   "example": {
    "trigger_id": "77"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "ClaimNodeRegistration",
@@ -867,7 +1066,8 @@ COMMANDS = [
     "name": "node_privkey",
     "kind": "privkey",
     "required": True,
-    "help": "the node's private key"
+    "help": "the node: its private key (64 hex; ed25519:<64 hex> on a chain with typed node keys), or the proof line ZBCNODE1:... its installer wrote (typed node keys; nothing secret)",
+    "env": "ZBC_NODE_KEY"
    }
   ],
   "body": [
@@ -889,8 +1089,10 @@ COMMANDS = [
   "notes": [
    "zbc-node-claim takes (node_privkey, owner_privkey).",
    "The envelope's recipient is the node's owner account, read from GET /api/v1/nodes (the entry whose node_public_key is the node key in lower-case hex; its account_address is the typed account in hex). A node key not in that list, or listed with no owner, is an error (exit 1).",
-   "When the signer is not the owner, the message is the claim notice \"Claim on your node <node key hex> announced at block H. It executes at block H+40320 unless you remove the node with your owner key.\", H = the latest block's height + 1; it replaces --message (and --encrypt seals it to the owner). The owner's own claim carries no message."
-  ]
+   "When the signer is not the owner, the message is the claim notice \"Claim on your node <node key hex>. It executes D blocks after the block that carries this claim, unless you remove the node with your owner key.\" D is the chain's wait, the member node_claim_delay_blocks of GET /api/v1/blockchain/fee-params when it is a whole number above 0, else 40320, written with a comma between groups of three digits (40,320). The notice names no block number: the block that carries the claim is not known when it is signed. It replaces --message (and --encrypt seals it to the owner). The owner's own claim carries no message.",
+   "On a chain with typed node keys the body differs: ../node-keys.md 4."
+  ],
+  "rules": []
  },
  {
   "name": "CloseLongevity",
@@ -917,7 +1119,8 @@ COMMANDS = [
     "name": "target_tx_id",
     "kind": "int64",
     "required": True,
-    "help": "the transaction whose record to close, as its int64 id (not 0)"
+    "help": "the transaction whose record to close, as its int64 id (not 0)",
+    "not_zero": True
    }
   ],
   "body": [
@@ -934,7 +1137,8 @@ COMMANDS = [
    "Also zbc-cli close-longevity.",
    "Only the target's owner may close it (the account that sent it; for a group member, any member of that group).",
    "Nothing is refunded: the owner's own survival and every top-up alike go to the longevity node pool (rule survival_field)."
-  ]
+  ],
+  "rules": []
  },
  {
   "name": "CreateTrigger",
@@ -967,13 +1171,15 @@ COMMANDS = [
     "name": "fire_height",
     "kind": "int64",
     "required": True,
-    "help": "future block height"
+    "help": "future block height",
+    "min": 0
    },
    {
     "name": "amount",
     "kind": "int64",
     "required": True,
-    "help": "atomic ZBC locked now"
+    "help": "atomic ZBC locked now",
+    "min": 0
    },
    {
     "name": "event_id",
@@ -1007,7 +1213,208 @@ COMMANDS = [
    "amount": "100000000",
    "event_id": ""
   },
-  "notes": []
+  "notes": [],
+  "rules": []
+ },
+ {
+  "name": "DeclareSource",
+  "type": 69,
+  "command": "declare-source",
+  "binary": None,
+  "description": "Declare an outside source: the registry nodes fetch an https URL at each round and attest what a JSON pointer finds there.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "encrypt"
+  ],
+  "needs_node": False,
+  "custom": "outside_source",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "url",
+    "kind": "string",
+    "required": True,
+    "help": "https://<host name>/<path> (no IP address, no port)"
+   },
+   {
+    "name": "pointer",
+    "kind": "string",
+    "required": True,
+    "help": "RFC 6901 JSON pointer, e.g. /price ('' = the whole document)"
+   },
+   {
+    "name": "first_height",
+    "kind": "uint32",
+    "required": True,
+    "help": "the first round's block",
+    "min": 0
+   },
+   {
+    "name": "interval",
+    "kind": "uint32",
+    "required": True,
+    "help": "blocks between rounds (0 for one round, else at least 4)",
+    "min": 0
+   },
+   {
+    "name": "rounds",
+    "kind": "uint32",
+    "required": True,
+    "help": "1 to 1000",
+    "min": 0
+   },
+   {
+    "name": "form",
+    "kind": "string",
+    "required": True,
+    "help": "number | text"
+   },
+   {
+    "name": "decimals",
+    "kind": "uint8",
+    "required": False,
+    "help": "a number: rounded to 0 to 18 decimals",
+    "default": "0",
+    "min": 0
+   }
+  ],
+  "body": [
+   {
+    "name": "url",
+    "encoding": "str16",
+    "from": "url"
+   },
+   {
+    "name": "pointer",
+    "encoding": "str8",
+    "from": "pointer"
+   },
+   {
+    "name": "first_height",
+    "encoding": "u32le",
+    "from": "first_height"
+   },
+   {
+    "name": "interval",
+    "encoding": "u32le",
+    "from": "interval"
+   },
+   {
+    "name": "rounds",
+    "encoding": "u16le",
+    "from": "rounds"
+   },
+   {
+    "name": "form",
+    "encoding": "custom",
+    "from": "form",
+    "computed": "u8: 0 number, 1 text"
+   },
+   {
+    "name": "decimals",
+    "encoding": "u8",
+    "from": "decimals"
+   }
+  ],
+  "example": {
+   "url": "https://prices.example.org/zbc",
+   "pointer": "/price",
+   "first_height": "200000",
+   "interval": "240",
+   "rounds": "30",
+   "form": "number",
+   "decimals": "8"
+  },
+  "notes": [
+   "commands.md 8: what a URL, a pointer and the rounds must be."
+  ],
+  "rules": []
+ },
+ {
+  "name": "DeclineEscrowRequest",
+  "type": 516,
+  "command": "decline-escrow-request",
+  "binary": None,
+  "description": "Decline an escrow request (as the payer) or a pending escrow (as the recipient).",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "encrypt",
+   "chain"
+  ],
+  "needs_node": False,
+  "custom": "decline",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "target_id",
+    "kind": "int64",
+    "required": True,
+    "help": "the EscrowRequest's id, or the escrowed transaction's id"
+   },
+   {
+    "name": "reason",
+    "kind": "string",
+    "required": False,
+    "help": "why (UTF-8, at most 512 bytes)",
+    "default": ""
+   },
+   {
+    "name": "target",
+    "kind": "string",
+    "required": False,
+    "help": "'request' (you are the payer) or 'escrow' (you are the recipient)",
+    "default": "request"
+   },
+   {
+    "name": "counterparty",
+    "kind": "string",
+    "required": False,
+    "help": "who is told; left out: read from the node; '-' leaves it empty",
+    "default": ""
+   }
+  ],
+  "body": [
+   {
+    "name": "target_id",
+    "encoding": "u64le",
+    "from": "target_id"
+   },
+   {
+    "name": "reason",
+    "encoding": "str16",
+    "from": "reason"
+   },
+   {
+    "name": "target",
+    "encoding": "custom",
+    "from": "target",
+    "computed": "nothing for a request; one byte 01 for an escrow"
+   }
+  ],
+  "example": {
+   "target_id": "42",
+   "reason": "not mine",
+   "target": "escrow",
+   "counterparty": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I"
+  },
+  "notes": [
+   "commands.md 6.1. The envelope's recipient is the other side: the counterparty given, or read from the node."
+  ],
+  "rules": []
  },
  {
   "name": "DeleteDataset",
@@ -1048,7 +1455,8 @@ COMMANDS = [
   "example": {
    "object_id": "1111111111111111111111111111111111111111111111111111111111111111"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "DFSCreateFile",
@@ -1101,14 +1509,15 @@ COMMANDS = [
    "path": "/docs/hello.txt",
    "content_file": "<a file containing the 12 bytes 'hello zoobc\\n'>"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
-  "name": "EscrowRequest",
-  "type": 260,
-  "command": "escrow-request",
-  "binary": "zbc-escrow-request",
-  "description": "Recipient-initiated escrow: ask proposed_sender to pay amount through an approver.",
+  "name": "DFSDeleteFile",
+  "type": 520,
+  "command": "dfs-delete-file",
+  "binary": "zbc-dfs-delete-file",
+  "description": "Delete an on-chain file of yours; each payer of its deposit gets its unused part back.",
   "sender_key": "sender_privkey",
   "recipient": "none",
   "options": [
@@ -1117,6 +1526,207 @@ COMMANDS = [
   ],
   "needs_node": False,
   "custom": None,
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "path",
+    "kind": "string",
+    "required": True,
+    "help": "absolute path of a file you created"
+   }
+  ],
+  "body": [
+   {
+    "name": "path",
+    "encoding": "str32",
+    "from": "path"
+   }
+  ],
+  "example": {
+   "path": "/docs/hello.txt"
+  },
+  "notes": [
+   "commands.md 1: the path begins with /."
+  ],
+  "rules": []
+ },
+ {
+  "name": "DFSUpdateFile",
+  "type": 264,
+  "command": "dfs-update-file",
+  "binary": None,
+  "description": "Replace the content of an on-chain file of yours (the whole body at most 64 KB).",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "encrypt"
+  ],
+  "needs_node": False,
+  "custom": None,
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "path",
+    "kind": "string",
+    "required": True,
+    "help": "absolute path of a file you created"
+   },
+   {
+    "name": "content_file",
+    "kind": "file",
+    "required": True,
+    "help": "local file whose bytes become the new content"
+   }
+  ],
+  "body": [
+   {
+    "name": "path",
+    "encoding": "str32",
+    "from": "path"
+   },
+   {
+    "name": "content",
+    "encoding": "bytes32",
+    "from": "content_file",
+    "computed": "the file's bytes"
+   }
+  ],
+  "example": {
+   "path": "/docs/hello.txt",
+   "content_file": "<a file containing the 12 bytes 'hello zoobc\\n'>"
+  },
+  "notes": [
+   "commands.md 1: the path begins with /."
+  ],
+  "rules": []
+ },
+ {
+  "name": "ApproveEscrowWhen",
+  "type": 68,
+  "command": "escrow-approve-when",
+  "binary": None,
+  "description": "Approver: let the chain approve an escrow when a fact is proved.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "encrypt",
+   "chain"
+  ],
+  "needs_node": False,
+  "custom": "escrow_fact",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "escrow_hash",
+    "kind": "hex32",
+    "required": True,
+    "help": "the escrowed transaction's hash"
+   },
+   {
+    "name": "until_height",
+    "kind": "uint32",
+    "required": True,
+    "help": "the last block the trigger waits in",
+    "min": 0
+   },
+   {
+    "name": "fact",
+    "kind": "string",
+    "required": True,
+    "help": "height | event | app | payment | escrow"
+   },
+   {
+    "name": "a",
+    "kind": "string",
+    "required": True,
+    "help": "height: the block; event: its id; app: its id; payment: the coin (0 = ZBC, else a token id); escrow: the other escrowed transaction's hash"
+   },
+   {
+    "name": "b",
+    "kind": "string",
+    "required": False,
+    "help": "event: the value; app: the winner (empty = a draw); payment: the least amount, atomic",
+    "default": ""
+   },
+   {
+    "name": "c",
+    "kind": "string",
+    "required": False,
+    "help": "payment: the payer",
+    "default": ""
+   },
+   {
+    "name": "d",
+    "kind": "string",
+    "required": False,
+    "help": "payment: the payee",
+    "default": ""
+   }
+  ],
+  "body": [
+   {
+    "name": "escrow_hash",
+    "encoding": "hex",
+    "from": "escrow_hash",
+    "size": 32
+   },
+   {
+    "name": "until_height",
+    "encoding": "u32le",
+    "from": "until_height"
+   },
+   {
+    "name": "fact",
+    "encoding": "custom",
+    "from": "fact",
+    "computed": "u8 1 to 5, then the fact's fields: commands.md 7"
+   }
+  ],
+  "example": {
+   "escrow_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+   "until_height": "200000",
+   "fact": "payment",
+   "a": "0",
+   "b": "100000000",
+   "c": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I",
+   "d": "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX"
+  },
+  "notes": [
+   "commands.md 7."
+  ],
+  "rules": []
+ },
+ {
+  "name": "EscrowRequest",
+  "type": 260,
+  "command": "escrow-request",
+  "binary": "zbc-escrow-request",
+  "description": "Recipient-initiated escrow: ask proposed_sender to pay amount through an approver.",
+  "sender_key": "sender_privkey",
+  "recipient": "from:proposed_sender",
+  "options": [
+   "message",
+   "encrypt"
+  ],
+  "needs_node": False,
+  "custom": "escrow_request",
   "params": [
    {
     "name": "sender_privkey",
@@ -1134,7 +1744,8 @@ COMMANDS = [
     "name": "amount",
     "kind": "int64",
     "required": True,
-    "help": "proposed amount (atomic units)"
+    "help": "proposed amount (atomic units)",
+    "min": 0
    },
    {
     "name": "approver",
@@ -1147,13 +1758,15 @@ COMMANDS = [
     "kind": "int64",
     "required": False,
     "help": "approver commission (atomic units)",
-    "default": "0"
+    "default": "0",
+    "min": 0
    },
    {
     "name": "timeout",
     "kind": "int64",
     "required": True,
-    "help": "escrow timeout, future Unix seconds"
+    "help": "escrow timeout, future Unix seconds",
+    "min": 0
    },
    {
     "name": "instruction",
@@ -1165,8 +1778,11 @@ COMMANDS = [
    {
     "name": "expiry",
     "kind": "uint64",
-    "required": True,
-    "help": "blocks the request stays open (a block count, not a time); the C++ tools compute ceil((timeout - now)/15 s) when it is 0 or omitted"
+    "required": False,
+    "help": "blocks the request stays open (a block count, not a time); 0 or omitted = the blocks until timeout at 15 s a block",
+    "default": "0",
+    "min": 0,
+    "max": 9223372036854775807
    }
   ],
   "body": [
@@ -1203,7 +1819,8 @@ COMMANDS = [
    {
     "name": "expiry",
     "encoding": "u64le",
-    "from": "expiry"
+    "from": "expiry",
+    "computed": "the expiry given when it is above 0; else max(1, ceil((timeout - now) / 15)), now = this machine's clock in Unix seconds (not --timestamp), and a timeout not after now counts as 0 seconds"
    }
   ],
   "example": {
@@ -1216,8 +1833,11 @@ COMMANDS = [
    "expiry": "240"
   },
   "notes": [
-   "zbc-escrow-request names its first field requester_privkey; zbc-cli uses sender_privkey (ZBC_KEY applies there)."
-  ]
+   "zbc-escrow-request names its first field requester_privkey; zbc-cli uses sender_privkey (ZBC_KEY applies there).",
+   "The envelope's recipient is the proposed sender (the payer), so its wallet is told and its history lists the request.",
+   "The request's expiry is a number of BLOCKS: the request closes at its own block's height + expiry. A Unix time here would keep it open for centuries."
+  ],
+  "rules": []
  },
  {
   "name": "FeeVoteCommitment",
@@ -1258,7 +1878,10 @@ COMMANDS = [
   "example": {
    "vote_hash": "1111111111111111111111111111111111111111111111111111111111111111"
   },
-  "notes": []
+  "notes": [
+   "On a chain with typed node keys the node's own account sends it, with fee 0 and no escrow: ../node-keys.md 5."
+  ],
+  "rules": []
  },
  {
   "name": "FeeVoteReveal",
@@ -1291,13 +1914,15 @@ COMMANDS = [
     "name": "recent_block_height",
     "kind": "uint32",
     "required": True,
-    "help": "reference block height"
+    "help": "reference block height",
+    "min": 0
    },
    {
     "name": "fee_vote",
     "kind": "int64",
     "required": True,
-    "help": "proposed fee multiplier"
+    "help": "proposed fee multiplier",
+    "min": 0
    }
   ],
   "body": [
@@ -1329,7 +1954,11 @@ COMMANDS = [
    "recent_block_height": "1000",
    "fee_vote": "3"
   },
-  "notes": []
+  "notes": [
+   "On a chain with typed node keys the node's own account sends it, with fee 0 and no escrow: ../node-keys.md 5.",
+   "On a chain with typed node keys the body differs: ../node-keys.md 4."
+  ],
+  "rules": []
  },
  {
   "name": "FinanceToken",
@@ -1357,6 +1986,13 @@ COMMANDS = [
     "kind": "int64",
     "required": True,
     "help": "token id"
+   },
+   {
+    "name": "amount",
+    "kind": "int64",
+    "required": True,
+    "help": "ZBC (atomic) that buys persistence, above 0; the fee pays the processing",
+    "min": 1
    }
   ],
   "body": [
@@ -1364,12 +2000,70 @@ COMMANDS = [
     "name": "token_id",
     "encoding": "u64le",
     "from": "token_id"
+   },
+   {
+    "name": "amount",
+    "encoding": "u64le",
+    "from": "amount"
    }
   ],
   "example": {
-   "token_id": "123456789"
+   "token_id": "123456789",
+   "amount": "100000000"
   },
-  "notes": []
+  "notes": [
+   "Rule uniform_fee_refund: every chain refuses a 8-byte body without the amount."
+  ],
+  "rules": []
+ },
+ {
+  "name": "SendZBC",
+  "type": 1,
+  "command": "fund-escrow-request",
+  "binary": None,
+  "description": "Fund an escrow request that names you as the payer: a SendZBC escrowed on the request's terms.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "encrypt",
+   "request"
+  ],
+  "needs_node": False,
+  "custom": "fund_escrow_request",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "request_id",
+    "kind": "int64",
+    "required": True,
+    "help": "the EscrowRequest's id"
+   }
+  ],
+  "body": [
+   {
+    "name": "amount",
+    "encoding": "custom",
+    "from": "amount",
+    "computed": "u64le: the request's proposed_amount"
+   }
+  ],
+  "example": {
+   "request_id": "42"
+  },
+  "notes": [
+   "commands.md 6.2. The recipient is the requester; the envelope's escrow block names the request (signing.md 3).",
+   "Its vectors are in commands.json."
+  ],
+  "rules": [],
+  "vector": {
+   "file": "commands.json"
+  }
  },
  {
   "name": "FundLongevity",
@@ -1402,19 +2096,22 @@ COMMANDS = [
     "name": "amount",
     "kind": "int64",
     "required": True,
-    "help": "deposit (atomic), minimum 0.1 ZBC"
+    "help": "deposit (atomic), minimum 0.1 ZBC",
+    "min": 0
    },
    {
     "name": "target_height",
     "kind": "uint32",
     "required": False,
-    "help": "block height of the target (GET /api/v1/longevity/quote: state_target_height); omit both target fields to take them from the node"
+    "help": "block height of the target (GET /api/v1/longevity/quote: state_target_height); omit both target fields to take them from the node",
+    "min": 0
    },
    {
     "name": "target_bytes",
     "kind": "int64",
     "required": False,
-    "help": "billable size of the target: body + message bytes (quote: state_target_bytes)"
+    "help": "billable size of the target: body + message bytes (quote: state_target_bytes)",
+    "min": 0
    }
   ],
   "body": [
@@ -1448,7 +2145,63 @@ COMMANDS = [
   "notes": [
    "No zbc-cli subcommand.",
    "The body states the target's height and billable size (rule longevity_stated_target, in force from block 0 on the relaunched chains); a node that predates the rule takes the 16-byte body without them."
-  ]
+  ],
+  "rules": []
+ },
+ {
+  "name": "FundStoredFile",
+  "type": 296,
+  "command": "fund-stored-file",
+  "binary": "zbc-fund-stored-file",
+  "description": "Add to an active stored file's rent deposit; anyone may, and nothing added comes back.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "encrypt"
+  ],
+  "needs_node": False,
+  "custom": None,
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "file_root",
+    "kind": "hex32",
+    "required": True,
+    "help": "the stored file's root"
+   },
+   {
+    "name": "amount",
+    "kind": "int64",
+    "required": True,
+    "help": "atomic ZBC to add",
+    "min": 1000000
+   }
+  ],
+  "body": [
+   {
+    "name": "file_root",
+    "encoding": "hex",
+    "from": "file_root",
+    "size": 32
+   },
+   {
+    "name": "amount",
+    "encoding": "u64le",
+    "from": "amount"
+   }
+  ],
+  "example": {
+   "file_root": "1111111111111111111111111111111111111111111111111111111111111111",
+   "amount": "1000000"
+  },
+  "notes": [],
+  "rules": []
  },
  {
   "name": "GatewayHeartbeat",
@@ -1475,13 +2228,15 @@ COMMANDS = [
     "name": "gateway_privkey",
     "kind": "privkey",
     "required": True,
-    "help": "the gateway's own private key"
+    "help": "the gateway's own private key",
+    "env": "ZBC_REGISTERED_KEY"
    },
    {
     "name": "reference_height",
     "kind": "uint32",
     "required": True,
-    "help": "height of a recent confirmed block"
+    "help": "height of a recent confirmed block",
+    "min": 0
    },
    {
     "name": "reference_block_hash",
@@ -1520,14 +2275,15 @@ COMMANDS = [
    "reference_height": "41154",
    "reference_block_hash": "1111111111111111111111111111111111111111111111111111111111111111"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "SetConsensusParam",
   "type": 51,
   "command": "governance-vote",
   "binary": "zbc-governance-vote",
-  "description": "A registry node votes a value for a governable parameter (2/3 of the registry must agree).",
+  "description": "A registry node votes a value for a governable parameter (at the snapshot cycle's end it becomes the average over the counted registry nodes; a vote counts within +20 % / half of today's value).",
   "sender_key": "node_privkey",
   "recipient": "none",
   "options": [
@@ -1541,7 +2297,8 @@ COMMANDS = [
     "name": "node_privkey",
     "kind": "privkey",
     "required": True,
-    "help": "the signing key (64 hex). Named node_privkey: ZBC_KEY does not apply, pass it explicitly"
+    "help": "the signing key (64 hex). Named node_privkey: ZBC_KEY does not apply; '@env' = ZBC_NODE_KEY, '-' = standard input",
+    "env": "ZBC_NODE_KEY"
    },
    {
     "name": "parameter",
@@ -1553,7 +2310,8 @@ COMMANDS = [
     "name": "value",
     "kind": "int64",
     "required": True,
-    "help": "the value voted for, raw units"
+    "help": "the value voted for, raw units",
+    "min": 0
    }
   ],
   "body": [
@@ -1573,8 +2331,10 @@ COMMANDS = [
    "value": "2500000"
   },
   "notes": [
-   "No zbc-cli subcommand; the node's own key signs."
-  ]
+   "No zbc-cli subcommand; the node's own key signs.",
+   "On a chain with typed node keys the node's own account sends it, with fee 0 and no escrow: ../node-keys.md 5."
+  ],
+  "rules": []
  },
  {
   "name": "IssueToken",
@@ -1621,20 +2381,23 @@ COMMANDS = [
     "name": "supply",
     "kind": "int64",
     "required": True,
-    "help": "total supply (atomic, 10^8 per unit)"
+    "help": "total supply (atomic, 10^8 per unit)",
+    "min": 0
    },
    {
     "name": "backing",
     "kind": "int64",
     "required": True,
-    "help": "ZBC locked as backing (atomic); 0 = unbacked"
+    "help": "ZBC locked as backing (atomic); 0 = unbacked",
+    "min": 0
    },
    {
     "name": "flags",
     "kind": "uint8",
     "required": False,
     "help": "bit0 redeemable, bit1 mintable, bit3 unbacked",
-    "default": "1"
+    "default": "1",
+    "min": 0
    }
   ],
   "body": [
@@ -1677,7 +2440,91 @@ COMMANDS = [
    "backing": "100000000",
    "flags": "1"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
+ },
+ {
+  "name": "LinkAccount",
+  "type": 55,
+  "command": "link-account",
+  "binary": None,
+  "description": "Link another address into your account group; it consents with its key.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "encrypt"
+  ],
+  "needs_node": False,
+  "custom": "group_consent",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "member_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "private key (64 hex) of the ZBC address that joins; it signs its consent"
+   },
+   {
+    "name": "valid_until_height",
+    "kind": "uint32",
+    "required": True,
+    "help": "the consent expires after this block height",
+    "min": 0
+   },
+   {
+    "name": "link_seq",
+    "kind": "uint32",
+    "required": False,
+    "help": "the group's current link_seq (0 for a new group)",
+    "default": "0",
+    "min": 0
+   }
+  ],
+  "body": [
+   {
+    "name": "version",
+    "encoding": "literal",
+    "from": "version",
+    "value": "01"
+   },
+   {
+    "name": "member",
+    "encoding": "custom",
+    "from": "member",
+    "computed": "u8 36 ‖ the member's account: 00000000 ‖ its public key"
+   },
+   {
+    "name": "valid_until_height",
+    "encoding": "u32le",
+    "from": "valid_until_height"
+   },
+   {
+    "name": "link_seq",
+    "encoding": "u32le",
+    "from": "link_seq"
+   },
+   {
+    "name": "consent",
+    "encoding": "custom",
+    "from": "consent",
+    "computed": "u8 0 ‖ u16le 64 ‖ the member's Ed25519 signature: commands.md 9"
+   }
+  ],
+  "example": {
+   "member_privkey": "1111111111111111111111111111111111111111111111111111111111111111",
+   "valid_until_height": "200000",
+   "link_seq": "0"
+  },
+  "notes": [
+   "commands.md 9."
+  ],
+  "rules": []
  },
  {
   "name": "LiquidPaymentStop",
@@ -1717,7 +2564,8 @@ COMMANDS = [
   "example": {
    "transaction_id": "-1234567890123456789"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "LiquidPayment",
@@ -1750,13 +2598,15 @@ COMMANDS = [
     "name": "amount",
     "kind": "int64",
     "required": True,
-    "help": "amount (atomic units)"
+    "help": "amount (atomic units)",
+    "min": 0
    },
    {
     "name": "complete_minutes",
     "kind": "uint64",
     "required": True,
-    "help": "minutes until fully vested"
+    "help": "minutes until fully vested",
+    "min": 0
    },
    {
     "name": "token_id",
@@ -1790,8 +2640,9 @@ COMMANDS = [
    "complete_minutes": "60"
   },
   "notes": [
-   "zbc-cli liquid-payment always streams ZBC; the token_id field comes from zbc-liquid-pay --token <id>."
-  ]
+   "--token <id> says the same as token_id; two different ones are refused (cli-contract.md 1). zbc-liquid-pay has --token alone."
+  ],
+  "rules": []
  },
  {
   "name": "CreateMarket",
@@ -1831,7 +2682,8 @@ COMMANDS = [
     "kind": "int64",
     "required": False,
     "help": "rent deposit (atomic)",
-    "default": "0"
+    "default": "0",
+    "min": 0
    }
   ],
   "body": [
@@ -1856,7 +2708,8 @@ COMMANDS = [
    "quote_token": "0",
    "deposit": "100000000"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "MintToken",
@@ -1889,7 +2742,8 @@ COMMANDS = [
     "name": "amount",
     "kind": "int64",
     "required": True,
-    "help": "amount (atomic)"
+    "help": "amount (atomic)",
+    "min": 0
    }
   ],
   "body": [
@@ -1908,7 +2762,8 @@ COMMANDS = [
    "token_id": "123456789",
    "amount": "1000"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "MultiSignature",
@@ -1941,14 +2796,17 @@ COMMANDS = [
     "name": "min_signatures",
     "kind": "uint32",
     "required": True,
-    "help": "signatures required (N of M)"
+    "help": "signatures required (N of M)",
+    "min": 0
    },
    {
     "name": "nonce",
     "kind": "int64",
     "required": False,
     "help": "multisig account nonce",
-    "default": "0"
+    "default": "0",
+    "min_bytes": 1,
+    "min": 0
    },
    {
     "name": "signer_privkeys",
@@ -1967,14 +2825,15 @@ COMMANDS = [
     "name": "amount",
     "kind": "int64",
     "required": True,
-    "help": "inner amount (atomic)"
+    "help": "inner amount (atomic)",
+    "min": 0
    },
    {
     "name": "inner_fee",
     "kind": "int64",
     "required": False,
-    "help": "inner fee (atomic)",
-    "default": "10000000"
+    "help": "inner fee (atomic); empty = the node's price for the inner payment, at least 10000000. A second signer gives the same inner_fee and --timestamp",
+    "min": 0
    }
   ],
   "body": [
@@ -2035,7 +2894,7 @@ COMMANDS = [
     "name": "signatures",
     "encoding": "custom",
     "from": "signatures",
-    "computed": "sorted by the signer's 36-byte address hex: address (36) ‖ u32le 64 ‖ Ed25519(signer seed, signing digest of the inner bytes per signing.md section 4)"
+    "computed": "sorted by the signer's 36-byte address hex: address (36) ‖ u32le 64 ‖ Ed25519(signer seed, participant digest), participant digest = SHA3-256('ZBC-MSIG' (8 ASCII bytes) ‖ the chain's genesis hash (32) ‖ the multisig address (32) ‖ the inner bytes)"
    }
   ],
   "example": {
@@ -2049,7 +2908,15 @@ COMMANDS = [
   },
   "notes": [
    "multisig address = SHA3-256(min_signatures u32le ‖ nonce u64le ‖ count u32le ‖ the participant addresses sorted bytewise).",
-   "The multisig account must be funded (send ZBC to its ZBC_ form) before the inner transaction can execute."
+   "The multisig account must be funded (send ZBC to its ZBC_ form) before the inner transaction can execute.",
+   "The inner fee has no default of its own (api.md 3c): left empty, the node is asked GET /api/v1/blockchain/estimate-fee?type=1&body_length=8&message_length=0 once the chain is known, and the higher of 10000000 and its answer is signed; a typed one stands and nothing is asked for it; with --offline, or without an answer, 10000000 is signed and standard error says that it is assumed.",
+   "The answer names inner_fee and inner_timestamp, with inner_tx_hash, also when the send did not succeed: a second signer gives both again (the inner fee, --timestamp) and so signs the same inner transaction.",
+   "Rule multisig_participant_tag: a participant signs the participant digest, which binds the chain and the multisig account, never the ordinary transaction digest of the inner bytes. So --genesis v1 is a usage error: the chain's genesis hash is needed.",
+   "inner_hash stays SHA3-256 of the inner bytes: it is the key the chain collects the signatures under, not what is signed.",
+   "The output names digest_form \"participant\" and participant_digest (hex)."
+  ],
+  "rules": [
+   "multisig_participant_tag"
   ]
  },
  {
@@ -2090,7 +2957,8 @@ COMMANDS = [
   "example": {
    "order_id": "99"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "PlaceOrder",
@@ -2123,33 +2991,39 @@ COMMANDS = [
     "name": "side",
     "kind": "uint8",
     "required": True,
-    "help": "0 = buy, 1 = sell"
+    "help": "0 = buy, 1 = sell",
+    "min": 0,
+    "max": 1
    },
    {
     "name": "price",
     "kind": "int64",
     "required": True,
-    "help": "quote per base, scaled by 10^8"
+    "help": "quote per base, scaled by 10^8",
+    "min": 0
    },
    {
     "name": "amount",
     "kind": "int64",
     "required": True,
-    "help": "base amount (atomic)"
+    "help": "base amount (atomic)",
+    "min": 0
    },
    {
     "name": "flags",
     "kind": "uint8",
     "required": False,
     "help": "bit0 market order, bit1 post-only",
-    "default": "0"
+    "default": "0",
+    "min": 0
    },
    {
     "name": "expiry",
     "kind": "int64",
     "required": False,
     "help": "Unix seconds, 0 = good till cancelled",
-    "default": "0"
+    "default": "0",
+    "min": 0
    }
   ],
   "body": [
@@ -2192,7 +3066,209 @@ COMMANDS = [
    "flags": "0",
    "expiry": "0"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
+ },
+ {
+  "name": "PlaceStopOrder",
+  "type": 278,
+  "command": "place-stop-order",
+  "binary": None,
+  "description": "Place an order that enters the book when a trade reaches its trigger price.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "encrypt"
+  ],
+  "needs_node": False,
+  "custom": None,
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "market_id",
+    "kind": "int64",
+    "required": True,
+    "help": "market id"
+   },
+   {
+    "name": "side",
+    "kind": "uint8",
+    "required": True,
+    "help": "0 = bid (buy base), 1 = ask",
+    "min": 0,
+    "max": 1
+   },
+   {
+    "name": "price",
+    "kind": "int64",
+    "required": True,
+    "help": "quote per base x 1e8",
+    "min": 1
+   },
+   {
+    "name": "amount",
+    "kind": "int64",
+    "required": True,
+    "help": "base amount, atomic",
+    "min": 1
+   },
+   {
+    "name": "trigger_price",
+    "kind": "int64",
+    "required": True,
+    "help": "quote per base x 1e8",
+    "min": 1
+   },
+   {
+    "name": "trigger_direction",
+    "kind": "uint8",
+    "required": True,
+    "help": "0 = fire when a trade is at or below the trigger, 1 = at or above",
+    "min": 0,
+    "max": 1
+   },
+   {
+    "name": "flags",
+    "kind": "uint8",
+    "required": False,
+    "help": "bit0 market",
+    "default": "0",
+    "min": 0,
+    "max": 1
+   },
+   {
+    "name": "expiry",
+    "kind": "int64",
+    "required": False,
+    "help": "Unix seconds, 0 = good till cancelled",
+    "default": "0",
+    "min": 0
+   }
+  ],
+  "body": [
+   {
+    "name": "market_id",
+    "encoding": "u64le",
+    "from": "market_id"
+   },
+   {
+    "name": "side",
+    "encoding": "u8",
+    "from": "side"
+   },
+   {
+    "name": "price",
+    "encoding": "u64le",
+    "from": "price"
+   },
+   {
+    "name": "amount",
+    "encoding": "u64le",
+    "from": "amount"
+   },
+   {
+    "name": "flags",
+    "encoding": "u8",
+    "from": "flags"
+   },
+   {
+    "name": "expiry",
+    "encoding": "u64le",
+    "from": "expiry"
+   },
+   {
+    "name": "trigger_price",
+    "encoding": "u64le",
+    "from": "trigger_price"
+   },
+   {
+    "name": "trigger_direction",
+    "encoding": "u8",
+    "from": "trigger_direction"
+   }
+  ],
+  "example": {
+   "market_id": "7",
+   "side": "1",
+   "price": "250000000",
+   "amount": "100000000",
+   "trigger_price": "240000000",
+   "trigger_direction": "0",
+   "flags": "0",
+   "expiry": "1800000000"
+  },
+  "notes": [
+   "commands.md 1: an expiry that is not 0 must be after the transaction's timestamp."
+  ],
+  "rules": []
+ },
+ {
+  "name": "QueueAttendance",
+  "type": 59,
+  "command": "queue-attendance",
+  "binary": None,
+  "description": "A queued node proves that it is online in this window.",
+  "sender_key": "node_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "encrypt"
+  ],
+  "needs_node": False,
+  "custom": None,
+  "params": [
+   {
+    "name": "node_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key (64 hex). Named node_privkey: ZBC_KEY does not apply; '@env' = ZBC_NODE_KEY, '-' = standard input",
+    "env": "ZBC_NODE_KEY"
+   },
+   {
+    "name": "block_height",
+    "kind": "uint32",
+    "required": True,
+    "help": "height of a block at most 120 blocks old",
+    "min": 0
+   },
+   {
+    "name": "block_hash",
+    "kind": "hex32",
+    "required": True,
+    "help": "that block's hash"
+   }
+  ],
+  "body": [
+   {
+    "name": "block_height",
+    "encoding": "u32le",
+    "from": "block_height"
+   },
+   {
+    "name": "block_hash",
+    "encoding": "hex",
+    "from": "block_hash",
+    "size": 32
+   }
+  ],
+  "example": {
+   "block_height": "1000",
+   "block_hash": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+  },
+  "notes": [
+   "Typed node keys only: the node's own account sends it (../node-keys.md 5), without an escrow.",
+   "It is the one command a node's own account may pay for: the default fee applies and a fee given is sent (a queued node pays from its stake)."
+  ],
+  "rules": [],
+  "vector": {
+   "key": "ed25519:2222222222222222222222222222222222222222222222222222222222222222"
+  }
  },
  {
   "name": "ReassignSchedule",
@@ -2244,7 +3320,8 @@ COMMANDS = [
    "schedule_id": "11",
    "new_recipient": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "RegisterGateway",
@@ -2259,7 +3336,7 @@ COMMANDS = [
    "encrypt"
   ],
   "needs_node": False,
-  "custom": None,
+  "custom": "key_proof",
   "params": [
    {
     "name": "sender_privkey",
@@ -2271,19 +3348,35 @@ COMMANDS = [
     "name": "gateway_key",
     "kind": "key",
     "required": True,
-    "help": "gateway public key: 64 hex (zbc-cli) or ZBG_ address (zbc-gateway-register)"
+    "help": "gateway public key: 64 hex or ZBG_ address"
    },
    {
     "name": "domain",
     "kind": "string",
     "required": True,
-    "help": "public domain, 1-256 chars"
+    "help": "public domain, 1-256 bytes",
+    "min_bytes": 1,
+    "max_bytes": 256
    },
    {
     "name": "url",
     "kind": "string",
     "required": True,
-    "help": "base URL"
+    "help": "base URL",
+    "min_bytes": 1
+   },
+   {
+    "name": "gateway_privkey",
+    "kind": "privkey",
+    "required": False,
+    "help": "the gateway key's own private key (64 hex), which signs the registration",
+    "env": "ZBC_REGISTERED_KEY"
+   },
+   {
+    "name": "key_proof",
+    "kind": "hexbytes",
+    "required": False,
+    "help": "instead of gateway_privkey: the 64-byte proof the gateway key made for this registration, 128 hex"
    }
   ],
   "body": [
@@ -2301,15 +3394,28 @@ COMMANDS = [
     "name": "url",
     "encoding": "str32",
     "from": "url"
+   },
+   {
+    "name": "key_proof",
+    "encoding": "custom",
+    "from": "key_proof",
+    "computed": "64 bytes: Ed25519(the gateway key's seed, 'ZBC-REGISTER-GATEWAY' ‖ the chain's genesis hash (32) ‖ the sender's 36-byte account ‖ the body before it), or the key_proof given; rule registry_key_proof_of_possession"
    }
   ],
   "example": {
-   "gateway_key": "2222222222222222222222222222222222222222222222222222222222222222",
+   "gateway_key": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
    "domain": "gw.example.org",
-   "url": "https://gw.example.org"
+   "url": "https://gw.example.org",
+   "gateway_privkey": "2222222222222222222222222222222222222222222222222222222222222222"
   },
   "notes": [
-   "zbc-gateway-register names its first field owner_privkey."
+   "zbc-gateway-register names its first field owner_privkey.",
+   "Exactly one of the registered key's private key and key_proof is given; a registration without the proof is refused by the chain (rule registry_key_proof_of_possession), and here before signing.",
+   "The proof binds the chain: --genesis v1 is a usage error.",
+   "A private key that is not the registered key's is a usage error; a key_proof the registered key did not make for this sender, chain, key, domain and url is exit 10 (verify_failed). Nothing is signed in either case."
+  ],
+  "rules": [
+   "registry_key_proof_of_possession"
   ]
  },
  {
@@ -2337,13 +3443,15 @@ COMMANDS = [
     "name": "node_privkey",
     "kind": "privkey",
     "required": True,
-    "help": "the node's private key; its public key goes in the body"
+    "help": "the node: its private key (64 hex; ed25519:<64 hex> on a chain with typed node keys), or the proof line ZBCNODE1:... its installer wrote (typed node keys; nothing secret)",
+    "env": "ZBC_NODE_KEY"
    },
    {
     "name": "locked_balance",
     "kind": "int64",
     "required": True,
-    "help": "stake to lock (atomic)"
+    "help": "stake to lock (atomic)",
+    "min": 0
    }
   ],
   "body": [
@@ -2367,7 +3475,7 @@ COMMANDS = [
     "name": "proof_of_ownership",
     "encoding": "custom",
     "from": "proof_of_ownership",
-    "computed": "136 bytes: owner address (36) ‖ latest block hash (32) ‖ latest block height u32le ‖ Ed25519(owner seed, those 72 bytes); block from GET /api/v1/blocks/latest"
+    "computed": "136 bytes: owner address (36) ‖ latest block hash (32) ‖ latest block height u32le ‖ Ed25519(node seed, those 72 bytes); block from GET /api/v1/blocks/latest"
    }
   ],
   "example": {
@@ -2375,7 +3483,116 @@ COMMANDS = [
    "locked_balance": "100000000000"
   },
   "notes": [
-   "zbc-node-register takes (node_privkey, owner_privkey, locked_balance): node key first, then the owner key that signs."
+   "zbc-node-register takes (node_privkey, owner_privkey, locked_balance): node key first, then the owner key that signs.",
+   "On a chain with typed node keys the body differs: ../node-keys.md 4."
+  ],
+  "rules": []
+ },
+ {
+  "name": "RegisterRelay",
+  "type": 48,
+  "command": "register-relay",
+  "binary": "zbc-relay-register",
+  "description": "Announce a relay a gateway runs.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "encrypt"
+  ],
+  "needs_node": False,
+  "custom": "key_proof",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "relay_key",
+    "kind": "key",
+    "required": True,
+    "help": "the relay's ZBR_ address or 64 hex"
+   },
+   {
+    "name": "gateway_key",
+    "kind": "key",
+    "required": True,
+    "help": "the ZBG_ address or 64 hex of the gateway it serves"
+   },
+   {
+    "name": "domain",
+    "kind": "string",
+    "required": True,
+    "help": "public domain, 1-256 bytes",
+    "min_bytes": 1,
+    "max_bytes": 256
+   },
+   {
+    "name": "url",
+    "kind": "string",
+    "required": True,
+    "help": "base URL",
+    "min_bytes": 1
+   },
+   {
+    "name": "relay_privkey",
+    "kind": "privkey",
+    "required": False,
+    "help": "the relay key's own private key (64 hex), which signs the registration",
+    "env": "ZBC_REGISTERED_KEY"
+   },
+   {
+    "name": "key_proof",
+    "kind": "hexbytes",
+    "required": False,
+    "help": "instead of relay_privkey: the 64-byte proof the relay key made for this registration, 128 hex"
+   }
+  ],
+  "body": [
+   {
+    "name": "relay_key",
+    "encoding": "key32",
+    "from": "relay_key"
+   },
+   {
+    "name": "gateway_key",
+    "encoding": "key32",
+    "from": "gateway_key"
+   },
+   {
+    "name": "domain",
+    "encoding": "str32",
+    "from": "domain"
+   },
+   {
+    "name": "url",
+    "encoding": "str32",
+    "from": "url"
+   },
+   {
+    "name": "key_proof",
+    "encoding": "custom",
+    "from": "key_proof",
+    "computed": "64 bytes: Ed25519(the relay key's seed, 'ZBC-REGISTER-RELAY' ‖ the chain's genesis hash (32) ‖ the sender's 36-byte account ‖ the body before it), or the key_proof given; rule registry_key_proof_of_possession"
+   }
+  ],
+  "example": {
+   "relay_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+   "gateway_key": "2222222222222222222222222222222222222222222222222222222222222222",
+   "domain": "relay.example.org",
+   "url": "https://relay.example.org",
+   "relay_privkey": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "notes": [
+   "Named relay-register until the ports followed the 0.7.2 tools; the single program is still zbc-relay-register, which names its first field owner_privkey.",
+   "Exactly one of the registered key's private key and key_proof is given; a registration without the proof is refused by the chain (rule registry_key_proof_of_possession), and here before signing.",
+   "The proof binds the chain: --genesis v1 is a usage error.",
+   "A private key that is not the registered key's is a usage error; a key_proof the registered key did not make for this sender, chain, key, domain and url is exit 10 (verify_failed). Nothing is signed in either case."
+  ],
+  "rules": [
+   "registry_key_proof_of_possession"
   ]
  },
  {
@@ -2403,7 +3620,9 @@ COMMANDS = [
     "name": "version",
     "kind": "string",
     "required": True,
-    "help": "release version, 1-256 chars"
+    "help": "release version, 1-256 bytes",
+    "min_bytes": 1,
+    "max_bytes": 256
    },
    {
     "name": "manifest_hash",
@@ -2441,85 +3660,8 @@ COMMANDS = [
    "manifest_hash": "1111111111111111111111111111111111111111111111111111111111111111",
    "release_address": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I"
   },
-  "notes": []
- },
- {
-  "name": "RegisterRelay",
-  "type": 48,
-  "command": "relay-register",
-  "binary": "zbc-relay-register",
-  "description": "Announce a relay a gateway runs.",
-  "sender_key": "owner_privkey",
-  "recipient": "none",
-  "options": [
-   "message",
-   "encrypt"
-  ],
-  "needs_node": False,
-  "custom": None,
-  "params": [
-   {
-    "name": "owner_privkey",
-    "kind": "privkey",
-    "required": True,
-    "help": "the signing key (64 hex). Named owner_privkey: ZBC_KEY does not apply, pass it explicitly"
-   },
-   {
-    "name": "relay_key",
-    "kind": "key",
-    "required": True,
-    "help": "the relay's ZBR_ address or 64 hex"
-   },
-   {
-    "name": "gateway_key",
-    "kind": "key",
-    "required": True,
-    "help": "the ZBG_ address or 64 hex of the gateway it serves"
-   },
-   {
-    "name": "domain",
-    "kind": "string",
-    "required": True,
-    "help": "public domain"
-   },
-   {
-    "name": "url",
-    "kind": "string",
-    "required": True,
-    "help": "base URL"
-   }
-  ],
-  "body": [
-   {
-    "name": "relay_key",
-    "encoding": "key32",
-    "from": "relay_key"
-   },
-   {
-    "name": "gateway_key",
-    "encoding": "key32",
-    "from": "gateway_key"
-   },
-   {
-    "name": "domain",
-    "encoding": "str32",
-    "from": "domain"
-   },
-   {
-    "name": "url",
-    "encoding": "str32",
-    "from": "url"
-   }
-  ],
-  "example": {
-   "relay_key": "1111111111111111111111111111111111111111111111111111111111111111",
-   "gateway_key": "2222222222222222222222222222222222222222222222222222222222222222",
-   "domain": "relay.example.org",
-   "url": "https://relay.example.org"
-  },
-  "notes": [
-   "No zbc-cli subcommand."
-  ]
+  "notes": [],
+  "rules": []
  },
  {
   "name": "UnregisterRelay",
@@ -2540,7 +3682,7 @@ COMMANDS = [
     "name": "owner_privkey",
     "kind": "privkey",
     "required": True,
-    "help": "the signing key (64 hex). Named owner_privkey: ZBC_KEY does not apply, pass it explicitly"
+    "help": "the signing key (64 hex). Named owner_privkey: ZBC_KEY does not apply; '-' = standard input"
    },
    {
     "name": "relay_key",
@@ -2561,7 +3703,8 @@ COMMANDS = [
   },
   "notes": [
    "No zbc-cli subcommand."
-  ]
+  ],
+  "rules": []
  },
  {
   "name": "ReleaseAuthorityAccept",
@@ -2587,7 +3730,8 @@ COMMANDS = [
   ],
   "body": [],
   "example": {},
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "ReleaseAuthorityPropose",
@@ -2614,7 +3758,8 @@ COMMANDS = [
     "name": "new_authority",
     "kind": "address",
     "required": True,
-    "help": "proposed new authority"
+    "help": "proposed new authority, a ZooBC account",
+    "zbc_only": True
    }
   ],
   "body": [
@@ -2627,7 +3772,8 @@ COMMANDS = [
   "example": {
    "new_authority": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "RemoveAccountDataset",
@@ -2688,7 +3834,8 @@ COMMANDS = [
   },
   "notes": [
    "Node 0.6.0: the body is property and value only (the node does not compare the value); the setter and subject accounts that used to follow are gone."
-  ]
+  ],
+  "rules": []
  },
  {
   "name": "RemoveNodeRegistration",
@@ -2715,7 +3862,8 @@ COMMANDS = [
     "name": "node_privkey",
     "kind": "privkey",
     "required": True,
-    "help": "the node's private key; its public key is the body"
+    "help": "the node: its private key (64 hex; ed25519:<64 hex> on a chain with typed node keys), or the proof line ZBCNODE1:... its installer wrote (typed node keys; nothing secret); the node's ZNK_ name will do",
+    "env": "ZBC_NODE_KEY"
    }
   ],
   "body": [
@@ -2729,8 +3877,10 @@ COMMANDS = [
    "node_privkey": "2222222222222222222222222222222222222222222222222222222222222222"
   },
   "notes": [
-   "zbc-node-remove takes (node_privkey, owner_privkey)."
-  ]
+   "zbc-node-remove takes (node_privkey, owner_privkey).",
+   "On a chain with typed node keys the body differs: ../node-keys.md 4."
+  ],
+  "rules": []
  },
  {
   "name": "RevokeRelease",
@@ -2757,7 +3907,9 @@ COMMANDS = [
     "name": "version",
     "kind": "string",
     "required": True,
-    "help": "version to revoke"
+    "help": "version to revoke",
+    "min_bytes": 1,
+    "max_bytes": 256
    }
   ],
   "body": [
@@ -2770,7 +3922,8 @@ COMMANDS = [
   "example": {
    "version": "0.4.2"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "ScheduledTransfer",
@@ -2810,48 +3963,58 @@ COMMANDS = [
     "name": "per_fire_amount",
     "kind": "int64",
     "required": True,
-    "help": "amount per fire (atomic), > 0"
+    "help": "amount per fire (atomic), > 0",
+    "min": 0
    },
    {
     "name": "interval_seconds",
     "kind": "int64",
     "required": False,
     "help": "seconds between fires",
-    "default": "0"
+    "default": "0",
+    "min": 0
    },
    {
     "name": "remaining_fires",
     "kind": "uint32",
     "required": True,
-    "help": "number of fires, >= 1"
+    "help": "number of fires, >= 1",
+    "min": 0,
+    "max": 2147483647
    },
    {
     "name": "cliff_seconds",
     "kind": "int64",
     "required": False,
     "help": "delay before the first fire",
-    "default": "0"
+    "default": "0",
+    "min": 0
    },
    {
     "name": "funding_mode",
     "kind": "uint8",
     "required": False,
     "help": "0 pre-lock now, 1 pull at fire",
-    "default": "0"
+    "default": "0",
+    "min": 0,
+    "max": 1
    },
    {
     "name": "cancel_policy",
     "kind": "uint8",
     "required": False,
     "help": "0 or 1",
-    "default": "0"
+    "default": "0",
+    "min": 0,
+    "max": 1
    },
    {
     "name": "end_time",
     "kind": "int64",
     "required": False,
     "help": "Unix-seconds cutoff, 0 = none",
-    "default": "0"
+    "default": "0",
+    "min": 0
    }
   ],
   "body": [
@@ -2913,7 +4076,104 @@ COMMANDS = [
    "cancel_policy": "0",
    "end_time": "0"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
+ },
+ {
+  "name": "Empty",
+  "type": 0,
+  "command": "send-message",
+  "binary": None,
+  "description": "Send a message to a recipient, with no other effect.",
+  "sender_key": "sender_privkey",
+  "recipient": "required",
+  "options": [
+   "message",
+   "encrypt",
+   "chain"
+  ],
+  "needs_node": False,
+  "custom": "send_message",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "recipient",
+    "kind": "address",
+    "required": True,
+    "help": "recipient address"
+   }
+  ],
+  "body": [],
+  "example": {
+   "recipient": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I"
+  },
+  "notes": [
+   "commands.md 2. --message is required (usage error without it); --encrypt seals it to the recipient.",
+   "The body is empty."
+  ],
+  "rules": [],
+  "vector": {
+   "message": "hello zoobc"
+  }
+ },
+ {
+  "name": "SendZBCBatch",
+  "type": 257,
+  "command": "send-zbc-batch",
+  "binary": None,
+  "description": "Send ZBC to many recipients from a file, 25 payments in one transaction.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "chain"
+  ],
+  "needs_node": False,
+  "custom": "batch",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "file",
+    "kind": "file",
+    "required": True,
+    "help": "path of a file of `recipient,amount` lines"
+   }
+  ],
+  "body": [
+   {
+    "name": "count",
+    "encoding": "custom",
+    "from": "count",
+    "computed": "u16le: the payments in this transaction, 1 to 25"
+   },
+   {
+    "name": "payments",
+    "encoding": "custom",
+    "from": "payments",
+    "computed": "per payment: u8 length ‖ the typed address bytes ‖ amount u64le"
+   }
+  ],
+  "example": {
+   "file": "<a file of recipient,amount lines>"
+  },
+  "notes": [
+   "commands.md 3: the file's form, the refusals, the split into transactions, the fee per payment, the one answer.",
+   "Its vectors are in commands.json."
+  ],
+  "rules": [],
+  "vector": {
+   "file": "commands.json"
+  }
  },
  {
   "name": "SendZBC",
@@ -2948,7 +4208,8 @@ COMMANDS = [
     "name": "amount",
     "kind": "int64",
     "required": True,
-    "help": "amount in atomic units (1 ZBC = 100000000)"
+    "help": "amount in atomic units (1 ZBC = 100000000)",
+    "min": 0
    }
   ],
   "body": [
@@ -2964,14 +4225,176 @@ COMMANDS = [
   },
   "notes": [
    "zbc-send also accepts --liquid <minutes>, which makes it a LiquidPayment (type 6) instead."
-  ]
+  ],
+  "rules": []
+ },
+ {
+  "name": "SetupAccountDataset",
+  "type": 3,
+  "command": "sender-list-add",
+  "binary": None,
+  "description": "Add a sender to your accept or refuse list: its hash, never the address.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "holder",
+   "chain"
+  ],
+  "needs_node": False,
+  "custom": "sender_list",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "list",
+    "kind": "string",
+    "required": True,
+    "help": "accept or refuse"
+   },
+   {
+    "name": "sender",
+    "kind": "string",
+    "required": True,
+    "help": "the sender's address, any format the chain holds"
+   }
+  ],
+  "body": [
+   {
+    "name": "property",
+    "encoding": "custom",
+    "from": "property",
+    "computed": "str32 'senders:<list>:<entry, 64 lower-case hex>'"
+   },
+   {
+    "name": "value",
+    "encoding": "custom",
+    "from": "value",
+    "computed": "str32 empty"
+   }
+  ],
+  "example": {
+   "list": "refuse",
+   "sender": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I"
+  },
+  "notes": [
+   "commands.md 10."
+  ],
+  "rules": []
+ },
+ {
+  "name": "SetupAccountDataset",
+  "type": 3,
+  "command": "sender-list-mode",
+  "binary": None,
+  "description": "Switch your sender list: accept only its senders, refuse its senders, or off.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [],
+  "needs_node": False,
+  "custom": "sender_list",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "mode",
+    "kind": "string",
+    "required": True,
+    "help": "accept, refuse or off"
+   }
+  ],
+  "body": [
+   {
+    "name": "property",
+    "encoding": "custom",
+    "from": "property",
+    "computed": "str32 'senders:mode'"
+   },
+   {
+    "name": "value",
+    "encoding": "custom",
+    "from": "value",
+    "computed": "str32 the mode; empty for off"
+   }
+  ],
+  "example": {
+   "mode": "accept"
+  },
+  "notes": [
+   "commands.md 10. The mode off is type 259 (RemoveAccountDataset)."
+  ],
+  "rules": []
+ },
+ {
+  "name": "RemoveAccountDataset",
+  "type": 259,
+  "command": "sender-list-remove",
+  "binary": None,
+  "description": "Remove a sender from your accept or refuse list.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "holder",
+   "chain"
+  ],
+  "needs_node": False,
+  "custom": "sender_list",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "list",
+    "kind": "string",
+    "required": True,
+    "help": "accept or refuse"
+   },
+   {
+    "name": "sender",
+    "kind": "string",
+    "required": True,
+    "help": "the sender's address, or its 64-hex entry"
+   }
+  ],
+  "body": [
+   {
+    "name": "property",
+    "encoding": "custom",
+    "from": "property",
+    "computed": "str32 'senders:<list>:<entry, 64 lower-case hex>'"
+   },
+   {
+    "name": "value",
+    "encoding": "custom",
+    "from": "value",
+    "computed": "str32 empty"
+   }
+  ],
+  "example": {
+   "list": "refuse",
+   "sender": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I"
+  },
+  "notes": [
+   "commands.md 10."
+  ],
+  "rules": []
  },
  {
   "name": "SetDatasetPolicy",
   "type": 43,
   "command": "set-dataset-policy",
   "binary": None,
-  "description": "Set a dataset's mode (owner only): 0 private (only the owner writes), 1 open (anyone writes, each in its own keys), 2 public (anyone writes, one shared key space).",
+  "description": "Set a dataset's mode (owner only): 0 private (only the owner writes), 1 open (anyone writes, each in its own keys), 2 public (anyone writes, one shared key space), 3 public and final (as public, and the mode never changes again).",
   "sender_key": "sender_privkey",
   "recipient": "none",
   "options": [
@@ -2997,9 +4420,9 @@ COMMANDS = [
     "name": "mode",
     "kind": "uint8",
     "required": True,
-    "help": "0 private, 1 open, 2 public",
+    "help": "0 private, 1 open, 2 public, 3 public and final",
     "min": 0,
-    "max": 2
+    "max": 3
    }
   ],
   "body": [
@@ -3019,7 +4442,8 @@ COMMANDS = [
    "object_id": "1111111111111111111111111111111111111111111111111111111111111111",
    "mode": "1"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "SetMemberPermissions",
@@ -3061,14 +4485,16 @@ COMMANDS = [
     "kind": "int64",
     "required": False,
     "help": "atomic ZBC per period (0 = no limit)",
-    "default": "0"
+    "default": "0",
+    "min": 0
    },
    {
     "name": "period_blocks",
     "kind": "uint32",
     "required": False,
     "help": "blocks per limit window (required when spend_limit > 0)",
-    "default": "0"
+    "default": "0",
+    "min": 0
    }
   ],
   "body": [
@@ -3108,8 +4534,9 @@ COMMANDS = [
   "notes": [
    "zbc-cli set-member-permissions; no single program.",
    "Rule account_groups: accepted from its activation height.",
-   "The C++ tools refuse a spend_limit above 0 with period_blocks 0."
-  ]
+   "A spend_limit above 0 with period_blocks 0 is refused (commands.md 1)."
+  ],
+  "rules": []
  },
  {
   "name": "SetSplitPolicy",
@@ -3153,7 +4580,52 @@ COMMANDS = [
    "Consensus: accepted only by a chain launched with node v0.4.5 or later.",
    "Also zbc-cli set-split-policy.",
    "The account cannot be its own recipient; leave the share unassigned instead."
-  ]
+  ],
+  "rules": []
+ },
+ {
+  "name": "SetTransactPolicy",
+  "type": 50,
+  "command": "set-transact-policy",
+  "binary": None,
+  "description": "Refuse whole categories of transactions, sent or received.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "encrypt"
+  ],
+  "needs_node": False,
+  "custom": "transact_policy",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "categories",
+    "kind": "string",
+    "required": True,
+    "help": "comma list of categories to REFUSE: payments,apps,tokens,exchange,data,escrow,node,bridge,governance, or 'none' to allow all"
+   }
+  ],
+  "body": [
+   {
+    "name": "mask",
+    "encoding": "custom",
+    "from": "mask",
+    "computed": "u16le: bit 0 payments, 1 apps, 2 tokens, 3 exchange, 4 data, 5 escrow, 6 node, 7 bridge, 8 governance"
+   }
+  ],
+  "example": {
+   "categories": "apps,exchange"
+  },
+  "notes": [
+   "commands.md 1: 'none' and '0' add nothing; another word is a usage error."
+  ],
+  "rules": []
  },
  {
   "name": "SetupAccountDataset",
@@ -3192,7 +4664,8 @@ COMMANDS = [
     "name": "value",
     "kind": "string",
     "required": True,
-    "help": "value"
+    "help": "value",
+    "min_bytes": 1
    }
   ],
   "body": [
@@ -3214,7 +4687,8 @@ COMMANDS = [
   },
   "notes": [
    "Node 0.6.0: the body is property and value only; the setter and subject accounts that used to follow are gone (the envelope carries both)."
-  ]
+  ],
+  "rules": []
  },
  {
   "name": "StoreFile",
@@ -3226,10 +4700,12 @@ COMMANDS = [
   "recipient": "none",
   "options": [
    "message",
-   "encrypt"
+   "encrypt",
+   "private",
+   "allow"
   ],
   "needs_node": False,
-  "custom": None,
+  "custom": "store_file",
   "params": [
    {
     "name": "sender_privkey",
@@ -3239,41 +4715,44 @@ COMMANDS = [
    },
    {
     "name": "file_root",
-    "kind": "hex32",
+    "kind": "string",
     "required": True,
-    "help": "manifest root hash"
+    "help": "'auto' (computed here), or the manifest root (64 hex) as the upload route returns it"
    },
    {
     "name": "total_size",
     "kind": "int64",
     "required": True,
-    "help": "file size in bytes"
+    "help": "file size in bytes: above (count - 1) MiB and at most count MiB, count = the number of pieces",
+    "min": 0
    },
    {
     "name": "piece_size",
     "kind": "uint32",
     "required": True,
-    "help": "piece size in bytes"
+    "help": "piece size in bytes: 1048576 (1 MiB)",
+    "min": 0
    },
    {
     "name": "deposit",
     "kind": "int64",
     "required": True,
-    "help": "rent deposit (atomic)"
+    "help": "rent deposit (atomic): at least one period's rent",
+    "min": 0
    },
    {
     "name": "piece_ids",
     "kind": "hexbytes",
     "required": True,
-    "help": "piece id hashes concatenated, n x 32 bytes"
+    "help": "piece id hashes concatenated, count x 32 bytes"
    }
   ],
   "body": [
    {
     "name": "file_root",
-    "encoding": "hex",
+    "encoding": "custom",
     "from": "file_root",
-    "size": 32
+    "computed": "32 bytes: SHA3-256('ZBC-STORED-FILE' (15 ASCII bytes) ‖ the manifest root (32) ‖ u8 36 ‖ the sender's 36-byte account ‖ the access block exactly as the body ends with it (nothing when there is none)); the manifest root = SHA3-256(piece_size u32le ‖ total_size u64le ‖ piece_ids)"
    },
    {
     "name": "total_size",
@@ -3300,23 +4779,38 @@ COMMANDS = [
     "name": "piece_ids",
     "encoding": "hex",
     "from": "piece_ids"
+   },
+   {
+    "name": "access",
+    "encoding": "custom",
+    "from": "access",
+    "computed": "nothing without --private and --allow; else u8 flags (bit0 = --private, bit1 = an allow list follows), then with --allow: u8 count ‖ per address: u8 length ‖ the typed address bytes, in the order given"
    }
   ],
   "example": {
-   "file_root": "6c5beca714ada4bf85aabae8eb3bd2ecb43d29e6554e88adcccd2c6f2c269cbd",
-   "total_size": "4096",
-   "piece_size": "2048",
+   "file_root": "auto",
+   "total_size": "1500000",
+   "piece_size": "1048576",
    "deposit": "100000000",
    "piece_ids": "11111111111111111111111111111111111111111111111111111111111111112222222222222222222222222222222222222222222222222222222222222222"
   },
-  "notes": []
+  "notes": [
+   "Rule stored_file_size_bound: piece_size must be 1048576, piece_ids a non-empty multiple of 32 bytes of at most 100000 pieces, and (count - 1) x 1048576 < total_size <= count x 1048576. Anything else is a usage error.",
+   "Rule stored_file_owner_root: the body's first 32 bytes are the owner-bound root, not the manifest root. file_root is 'auto' (or 'AUTO'), or the manifest root as 64 hex, which must equal the one computed from these pieces (usage error otherwise).",
+   "--private: the node serves the pieces to the owner alone. --allow <a,b,...>: also to these accounts, 1 to 16 of them, comma separated (a node's name is refused as everywhere). Neither is encryption. With neither the body carries no access block.",
+   "The output names file_root (the owner-bound root), manifest_root, root_form, piece_count, and access / allow when given."
+  ],
+  "rules": [
+   "stored_file_size_bound",
+   "stored_file_owner_root"
+  ]
  },
  {
   "name": "AcceptSwapOffer",
   "type": 19,
   "command": "swap-accept",
   "binary": "zbc-swap-accept",
-  "description": "Fill an open swap offer.",
+  "description": "Fill an open swap offer at the terms you name: the offer's give and want, as you saw them.",
   "sender_key": "sender_privkey",
   "recipient": "none",
   "options": [
@@ -3337,6 +4831,32 @@ COMMANDS = [
     "kind": "int64",
     "required": True,
     "help": "offer id"
+   },
+   {
+    "name": "give_token",
+    "kind": "int64",
+    "required": True,
+    "help": "the token the maker gives, which you receive (0 = ZBC)"
+   },
+   {
+    "name": "give_amount",
+    "kind": "int64",
+    "required": True,
+    "help": "atomic, what you receive, above 0",
+    "min": 1
+   },
+   {
+    "name": "want_token",
+    "kind": "int64",
+    "required": True,
+    "help": "the token the maker wants, which you pay (0 = ZBC)"
+   },
+   {
+    "name": "want_amount",
+    "kind": "int64",
+    "required": True,
+    "help": "atomic, what you pay, above 0",
+    "min": 1
    }
   ],
   "body": [
@@ -3344,12 +4864,39 @@ COMMANDS = [
     "name": "offer_id",
     "encoding": "u64le",
     "from": "offer_id"
+   },
+   {
+    "name": "give_token",
+    "encoding": "u64le",
+    "from": "give_token"
+   },
+   {
+    "name": "give_amount",
+    "encoding": "u64le",
+    "from": "give_amount"
+   },
+   {
+    "name": "want_token",
+    "encoding": "u64le",
+    "from": "want_token"
+   },
+   {
+    "name": "want_amount",
+    "encoding": "u64le",
+    "from": "want_amount"
    }
   ],
   "example": {
-   "offer_id": "42"
+   "offer_id": "42",
+   "give_token": "0",
+   "give_amount": "100000000",
+   "want_token": "123456789",
+   "want_amount": "5000"
   },
-  "notes": []
+  "notes": [
+   "Rule swap_accept_terms: the chain fills the offer only while it still holds exactly these terms (40-byte body)."
+  ],
+  "rules": []
  },
  {
   "name": "CancelSwapOffer",
@@ -3389,7 +4936,8 @@ COMMANDS = [
   "example": {
    "offer_id": "42"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "CreateSwapOffer",
@@ -3422,7 +4970,8 @@ COMMANDS = [
     "name": "give_amount",
     "kind": "int64",
     "required": True,
-    "help": "atomic"
+    "help": "atomic",
+    "min": 0
    },
    {
     "name": "want_token",
@@ -3434,14 +4983,16 @@ COMMANDS = [
     "name": "want_amount",
     "kind": "int64",
     "required": True,
-    "help": "atomic"
+    "help": "atomic",
+    "min": 0
    },
    {
     "name": "expiry",
     "kind": "int64",
     "required": False,
     "help": "Unix seconds, 0 = good till cancelled",
-    "default": "0"
+    "default": "0",
+    "min": 0
    },
    {
     "name": "counterparty",
@@ -3494,7 +5045,8 @@ COMMANDS = [
   },
   "notes": [
    "Node 0.6.0: the counterparty is length-prefixed (u32le) and typed; the node refuses a kind that cannot sign. zbc-swap-create (the single program) takes no counterparty: an open offer only."
-  ]
+  ],
+  "rules": []
  },
  {
   "name": "TransferDataset",
@@ -3547,7 +5099,145 @@ COMMANDS = [
    "object_id": "1111111111111111111111111111111111111111111111111111111111111111",
    "new_owner": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
+ },
+ {
+  "name": "TransferGroupControl",
+  "type": 58,
+  "command": "transfer-group-control",
+  "binary": None,
+  "description": "Hand control of your group to another member; it consents with its key.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "encrypt"
+  ],
+  "needs_node": False,
+  "custom": "group_consent",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "new_controller_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "private key (64 hex) of the member taking control; it signs its consent"
+   },
+   {
+    "name": "valid_until_height",
+    "kind": "uint32",
+    "required": True,
+    "help": "the consent expires after this block height",
+    "min": 0
+   },
+   {
+    "name": "link_seq",
+    "kind": "uint32",
+    "required": False,
+    "help": "the group's current link_seq",
+    "default": "0",
+    "min": 0
+   }
+  ],
+  "body": [
+   {
+    "name": "version",
+    "encoding": "literal",
+    "from": "version",
+    "value": "01"
+   },
+   {
+    "name": "new_controller",
+    "encoding": "custom",
+    "from": "new_controller",
+    "computed": "u8 36 ‖ the new controller's account: 00000000 ‖ its public key"
+   },
+   {
+    "name": "valid_until_height",
+    "encoding": "u32le",
+    "from": "valid_until_height"
+   },
+   {
+    "name": "link_seq",
+    "encoding": "u32le",
+    "from": "link_seq"
+   },
+   {
+    "name": "consent",
+    "encoding": "custom",
+    "from": "consent",
+    "computed": "u8 0 ‖ u16le 64 ‖ the new controller's Ed25519 signature: commands.md 9"
+   }
+  ],
+  "example": {
+   "new_controller_privkey": "1111111111111111111111111111111111111111111111111111111111111111",
+   "valid_until_height": "200000",
+   "link_seq": "3"
+  },
+  "notes": [
+   "commands.md 9."
+  ],
+  "rules": []
+ },
+ {
+  "name": "TransferTokenBatch",
+  "type": 267,
+  "command": "transfer-token-batch",
+  "binary": None,
+  "description": "Transfer tokens to many recipients from a file, 32 transfers in one transaction.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "chain"
+  ],
+  "needs_node": False,
+  "custom": "batch",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "file",
+    "kind": "file",
+    "required": True,
+    "help": "path of a file of `token_id,recipient,amount` lines"
+   }
+  ],
+  "body": [
+   {
+    "name": "count",
+    "encoding": "custom",
+    "from": "count",
+    "computed": "u16le: the transfers in this transaction, 1 to 32"
+   },
+   {
+    "name": "transfers",
+    "encoding": "custom",
+    "from": "transfers",
+    "computed": "per transfer: token id u64le ‖ u8 length ‖ the typed address bytes ‖ amount u64le"
+   }
+  ],
+  "example": {
+   "file": "<a file of token_id,recipient,amount lines>"
+  },
+  "notes": [
+   "commands.md 3.",
+   "Its vectors are in commands.json."
+  ],
+  "rules": [],
+  "vector": {
+   "file": "commands.json"
+  }
  },
  {
   "name": "TransferToken",
@@ -3586,7 +5276,8 @@ COMMANDS = [
     "name": "amount",
     "kind": "int64",
     "required": True,
-    "help": "amount (atomic), > 0"
+    "help": "amount (atomic), > 0",
+    "min": 1
    }
   ],
   "body": [
@@ -3606,7 +5297,8 @@ COMMANDS = [
    "token_id": "-4611686018427387904",
    "amount": "500"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
  },
  {
   "name": "UnlinkAccount",
@@ -3655,7 +5347,8 @@ COMMANDS = [
   "notes": [
    "zbc-cli unlink-account; no single program.",
    "Rule account_groups: accepted from its activation height."
-  ]
+  ],
+  "rules": []
  },
  {
   "name": "UnregisterGateway",
@@ -3697,14 +5390,15 @@ COMMANDS = [
   },
   "notes": [
    "zbc-gateway-unregister names its first field owner_privkey."
-  ]
+  ],
+  "rules": []
  },
  {
   "name": "NodeRegistrationUpdate",
   "type": 258,
   "command": "update-node",
   "binary": "zbc-node-update",
-  "description": "Change a node registration's locked balance.",
+  "description": "Change a node registration's locked balance, or the node's key (typed node keys).",
   "sender_key": "sender_privkey",
   "recipient": "none",
   "options": [
@@ -3724,13 +5418,22 @@ COMMANDS = [
     "name": "node_privkey",
     "kind": "privkey",
     "required": True,
-    "help": "the node's private key"
+    "help": "the node: its private key (64 hex; ed25519:<64 hex> on a chain with typed node keys), or the proof line ZBCNODE1:... its installer wrote (typed node keys; nothing secret); in a key change the node's ZNK_ name will do",
+    "env": "ZBC_NODE_KEY"
    },
    {
     "name": "locked_balance",
     "kind": "int64",
     "required": True,
-    "help": "new stake (atomic)"
+    "help": "new stake (atomic); in a key change the present stake, or 0 for a node that locks nothing",
+    "min": 0
+   },
+   {
+    "name": "new_node_privkey",
+    "kind": "privkey",
+    "required": False,
+    "help": "typed node keys only, to change the node's key: the new key as ed25519:<64 hex>, or the proof line ZBCNODE1:... made with the new key for this owner. The replaced key can never be used again. ZBC_NEW_NODE_KEY is read only for @env",
+    "env": "ZBC_NEW_NODE_KEY"
    }
   ],
   "body": [
@@ -3756,9 +5459,457 @@ COMMANDS = [
    "locked_balance": "200000000000"
   },
   "notes": [
-   "zbc-node-update takes (node_privkey, owner_privkey, new_locked_balance)."
-  ]
+   "zbc-node-update takes (node_privkey, owner_privkey, new_locked_balance).",
+   "On a chain with typed node keys the body differs: ../node-keys.md 4.",
+   "new_node_privkey changes the node's key: ../node-keys.md 9. It is no part of the body on a chain with bare node keys."
+  ],
+  "rules": []
+ },
+ {
+  "name": "ClaimVoucher",
+  "type": 64,
+  "command": "voucher-claim",
+  "binary": None,
+  "description": "Claim a voucher from its QR text into an account; the voucher pays the fee.",
+  "sender_key": "voucher_qr",
+  "recipient": "none",
+  "options": [
+   "create-tx-id",
+   "chain"
+  ],
+  "needs_node": False,
+  "custom": "voucher_claim",
+  "params": [
+   {
+    "name": "voucher_qr",
+    "kind": "voucher",
+    "required": True,
+    "help": "the voucher's QR text, ZBCV1:<8 hex>:<64 hex>: '-' reads standard input, '@env' or nothing reads ZBC_VOUCHER",
+    "env": "ZBC_VOUCHER"
+   },
+   {
+    "name": "receiver",
+    "kind": "address",
+    "required": True,
+    "help": "the account that receives"
+   }
+  ],
+  "body": [
+   {
+    "name": "create_tx_id",
+    "encoding": "custom",
+    "from": "create_tx_id",
+    "computed": "u64le: the id of the CreateVoucher, as the node lists it"
+   }
+  ],
+  "example": {
+   "receiver": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I"
+  },
+  "notes": [
+   "commands.md 4.2. The voucher's own key signs; the envelope's recipient is the receiver. It asks a node and does not run --offline.",
+   "Its vectors are in commands.json."
+  ],
+  "rules": [],
+  "vector": {
+   "file": "commands.json"
+  }
+ },
+ {
+  "name": "CreateVoucher",
+  "type": 63,
+  "command": "voucher-create",
+  "binary": None,
+  "description": "Make 1 to 100 vouchers in one transaction, each held under a fresh claim key and claimed once before its end.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "qr-file"
+  ],
+  "needs_node": False,
+  "custom": "voucher_create",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "count",
+    "kind": "uint32",
+    "required": True,
+    "help": "how many vouchers",
+    "min": 1,
+    "max": 100
+   },
+   {
+    "name": "amount",
+    "kind": "int64",
+    "required": True,
+    "help": "per voucher, atomic: ZBC (at least 10000000 = 0.1 ZBC), or units of the token (a multiple of its step)",
+    "min": 0
+   },
+   {
+    "name": "lifetime_blocks",
+    "kind": "uint32",
+    "required": True,
+    "help": "blocks until a voucher ends and goes back to you (30 days is 172800)",
+    "min": 1,
+    "max": 2102400
+   },
+   {
+    "name": "token_id",
+    "kind": "int64",
+    "required": False,
+    "help": "what the vouchers hold: 0 = ZBC, or a genesis coin's or user token's id",
+    "default": "0"
+   }
+  ],
+  "body": [
+   {
+    "name": "lifetime_blocks",
+    "encoding": "u32le",
+    "from": "lifetime_blocks"
+   },
+   {
+    "name": "count",
+    "encoding": "u16le",
+    "from": "count"
+   },
+   {
+    "name": "token_id",
+    "encoding": "u64le",
+    "from": "token_id",
+    "when": "token_id != 0"
+   },
+   {
+    "name": "entries",
+    "encoding": "custom",
+    "from": "entries",
+    "computed": "per voucher: its claim key's 32-byte public key ‖ amount u64le"
+   }
+  ],
+  "example": {
+   "count": "2",
+   "amount": "10000000",
+   "lifetime_blocks": "172800",
+   "token_id": "0"
+  },
+  "notes": [
+   "commands.md 4.1: the QR texts, the file they are written to BEFORE anything is signed, what the node's answer does to that file.",
+   "The claim keys are drawn at random on every run; commands.json has transactions of the C++ tool with their claim seeds."
+  ],
+  "rules": [],
+  "vector": {
+   "file": "commands.json"
+  }
+ },
+ {
+  "name": "ExtendVoucher",
+  "type": 65,
+  "command": "voucher-extend",
+  "binary": None,
+  "description": "Pay a waiting voucher a longer life; anybody may.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+   "message",
+   "encrypt"
+  ],
+  "needs_node": False,
+  "custom": None,
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "create_tx_id",
+    "kind": "int64",
+    "required": True,
+    "help": "the id of the CreateVoucher that made the voucher"
+   },
+   {
+    "name": "claim_key",
+    "kind": "hex32",
+    "required": True,
+    "help": "the voucher's PUBLIC claim key (64 hex), never its QR text"
+   },
+   {
+    "name": "extra_blocks",
+    "kind": "uint32",
+    "required": True,
+    "help": "blocks to add (30 days is 172800)",
+    "min": 1,
+    "max": 2102400
+   }
+  ],
+  "body": [
+   {
+    "name": "create_tx_id",
+    "encoding": "u64le",
+    "from": "create_tx_id"
+   },
+   {
+    "name": "claim_key",
+    "encoding": "hex",
+    "from": "claim_key",
+    "size": 32
+   },
+   {
+    "name": "extra_blocks",
+    "encoding": "u32le",
+    "from": "extra_blocks"
+   }
+  ],
+  "example": {
+   "create_tx_id": "-1234567890123456789",
+   "claim_key": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+   "extra_blocks": "172800"
+  },
+  "notes": [],
+  "rules": []
  }
 ]
 
 COMMAND_BY_NAME = {c["command"]: c for c in COMMANDS}
+
+# The commands that send no transaction (spec/helpers.json), by name.
+HELPERS = {h["command"]: h for h in [
+ {
+  "command": "registration-proof",
+  "description": "Make a gateway's or relay's key proof for a registration another account sends (no transaction)",
+  "params": [
+   {
+    "name": "kind",
+    "kind": "string",
+    "required": True,
+    "help": "gateway or relay"
+   },
+   {
+    "name": "owner",
+    "kind": "address",
+    "required": True,
+    "help": "the account that sends the registration"
+   },
+   {
+    "name": "domain",
+    "kind": "string",
+    "required": True,
+    "help": "the domain the registration names"
+   },
+   {
+    "name": "url",
+    "kind": "string",
+    "required": True,
+    "help": "the url the registration names"
+   },
+   {
+    "name": "gateway_key",
+    "kind": "string",
+    "required": False,
+    "help": "for a relay: the gateway it serves (ZBG_ address or 64 hex); empty for a gateway",
+    "default": ""
+   },
+   {
+    "name": "registered_privkey",
+    "kind": "privkey",
+    "required": False,
+    "help": "the gateway's (or relay's) private key: ZBC_REGISTERED_KEY, or '-' for standard input",
+    "env": "ZBC_REGISTERED_KEY",
+    "default": ""
+   }
+  ],
+  "options": [],
+  "section": "commands.md 12.1"
+ },
+ {
+  "command": "sender-list-entry",
+  "description": "The entry (hash) and the two row names of a sender on a holder's list, computed here",
+  "params": [
+   {
+    "name": "holder",
+    "kind": "string",
+    "required": True,
+    "help": "the list's account"
+   },
+   {
+    "name": "sender",
+    "kind": "string",
+    "required": True,
+    "help": "the sender's account"
+   }
+  ],
+  "options": [
+   "chain"
+  ],
+  "section": "commands.md 12.2"
+ },
+ {
+  "command": "block-entry",
+  "description": "The entry (hash) of a sender on a holder's lines, computed here",
+  "params": [
+   {
+    "name": "holder",
+    "kind": "string",
+    "required": True,
+    "help": "the lines' account"
+   },
+   {
+    "name": "sender",
+    "kind": "string",
+    "required": True,
+    "help": "the sender's account"
+   }
+  ],
+  "options": [
+   "chain"
+  ],
+  "section": "commands.md 12.2"
+ },
+ {
+  "command": "sender-list-check",
+  "description": "Would the next block accept a payment from this sender to this account? (its sender list)",
+  "params": [
+   {
+    "name": "recipient",
+    "kind": "string",
+    "required": True,
+    "help": "the account paid"
+   },
+   {
+    "name": "sender",
+    "kind": "string",
+    "required": True,
+    "help": "the account that would send"
+   }
+  ],
+  "options": [
+   "chain"
+  ],
+  "section": "commands.md 12.3"
+ },
+ {
+  "command": "block-check",
+  "description": "Would the next block let this sender's transaction reach this account? (its lines)",
+  "params": [
+   {
+    "name": "recipient",
+    "kind": "string",
+    "required": True,
+    "help": "the account it reaches"
+   },
+   {
+    "name": "sender",
+    "kind": "string",
+    "required": True,
+    "help": "the account that would send"
+   },
+   {
+    "name": "type",
+    "kind": "string",
+    "required": False,
+    "help": "the transaction type number",
+    "default": "1"
+   }
+  ],
+  "options": [
+   "chain"
+  ],
+  "section": "commands.md 12.3"
+ },
+ {
+  "command": "sender-list-show",
+  "description": "Show an account's sender list (mode, counts, entries)",
+  "params": [
+   {
+    "name": "account",
+    "kind": "string",
+    "required": True,
+    "help": "the list's account"
+   }
+  ],
+  "options": [
+   "chain",
+   "test"
+  ],
+  "section": "commands.md 12.4"
+ },
+ {
+  "command": "block-show",
+  "description": "Show an account's blocking lines",
+  "params": [
+   {
+    "name": "account",
+    "kind": "string",
+    "required": True,
+    "help": "the lines' account"
+   }
+  ],
+  "options": [
+   "chain",
+   "test"
+  ],
+  "section": "commands.md 12.4"
+ },
+ {
+  "command": "storage-duty",
+  "description": "Show a registry node's counted missed storage rounds and their charges",
+  "params": [
+   {
+    "name": "node",
+    "kind": "string",
+    "required": False,
+    "help": "node id, ZNK_ name or key hash, 64 hex (default: the node the API runs on)",
+    "default": ""
+   }
+  ],
+  "options": [
+   "node"
+  ],
+  "section": "commands.md 12.5"
+ },
+ {
+  "command": "cancel-pending",
+  "description": "Ask the node to drop YOUR pending transaction (signed; local to that node)",
+  "params": [
+   {
+    "name": "sender_privkey",
+    "kind": "privkey",
+    "required": True,
+    "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+   },
+   {
+    "name": "transaction_hash",
+    "kind": "string",
+    "required": True,
+    "help": "hash of your pending transaction (64 hex)"
+   }
+  ],
+  "options": [],
+  "section": "commands.md 12.6"
+ },
+ {
+  "command": "verify-wallet-notice",
+  "description": "Check the chain's wallet.release notice in a node's answer: set and signed by the wallet publisher (no node asked)",
+  "params": [
+   {
+    "name": "publisher",
+    "kind": "string",
+    "required": True,
+    "help": "the chain's pinned wallet publisher (ZBC_, or 72 / 64 hex): never an account a node names"
+   },
+   {
+    "name": "answer_file",
+    "kind": "string",
+    "required": True,
+    "help": "a file holding the node's answer to GET /api/v1/accounts/<publisher>/datasets/own/wallet.release"
+   }
+  ],
+  "options": [],
+  "section": "commands.md 12.7"
+ }
+]}

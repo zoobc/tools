@@ -24,7 +24,8 @@
       "name": "app_type",
       "kind": "uint8",
       "required": true,
-      "help": "1 tic-tac-toe, 3 connect-4, 6 gomoku, 16 dice, 17 coin flip"
+      "help": "1 tic-tac-toe, 3 connect-4, 6 gomoku, 16 dice, 17 coin flip",
+      "min": 0
     },
     {
       "name": "stake_token",
@@ -36,14 +37,16 @@
       "name": "stake_amount",
       "kind": "int64",
       "required": true,
-      "help": "stake (atomic)"
+      "help": "stake (atomic)",
+      "min": 0
     },
     {
       "name": "seats",
       "kind": "uint8",
       "required": false,
       "help": "2 = player vs player, 1 = solo",
-      "default": "2"
+      "default": "2",
+      "min": 0
     },
     {
       "name": "params_hex",
@@ -103,5 +106,6 @@
   },
   "notes": [
     "zbc-app-create takes (app_type, stake_token, stake_amount, seats, channel) and cannot pass params or an opponent."
-  ]
+  ],
+  "rules": []
 }

@@ -9,6 +9,7 @@
     "hex": "raw bytes given as hex (fixed `size` when stated)",
     "hex16": "u16le byte length, then the bytes",
     "bytes32": "u32le byte length, then the bytes",
+    "str8": "u8 byte length, then the UTF-8 bytes",
     "str16": "u16le byte length, then the UTF-8 bytes",
     "str32": "u32le byte length, then the UTF-8 bytes",
     "address": "the typed account address bytes (addresses.md section 1; 36 bytes for a ZooBC account)",
@@ -19,7 +20,7 @@
     "split_list8": "u8 count, then per entry: u8 address byte-length, the typed address bytes, u16le share in basis points. Written as ADDRESS=PERCENT, comma separated; PERCENT takes at most two decimals and is multiplied by 100 with integer arithmetic (70 -> 7000, 29.5 -> 2950)",
     "sender_address": "the signing account's 36-byte typed address (00000000 ‖ public key)",
     "pubkey_of_key": "the 32-byte Ed25519 public key derived from the named private-key parameter",
-    "key32": "32 bytes from a `key` parameter: 64 hex, or a ZNK_/ZBG_/ZBR_/ZBC_ text address decoded (addresses.md)",
+    "key32": "32 bytes from a `key` parameter: 64 hex, or a ZNK_/ZBG_/ZBR_ text address decoded (addresses.md)",
     "literal": "the fixed bytes in `value` (hex)",
     "custom": "cannot be produced by the generic serialiser; see `computed`"
   },
@@ -28,13 +29,14 @@
     "address": "any address form of addresses.md section 3",
     "address_list": "comma-separated addresses; may be empty",
     "split_list": "comma-separated ADDRESS=PERCENT entries (max 10); PERCENT takes at most two decimals; 'clear', 'none' or empty removes the policy",
-    "key": "64 hex characters (optionally 0x-prefixed) or a ZNK_/ZBG_/ZBR_/ZBC_ text address",
-    "int64": "decimal, may be negative",
+    "key": "64 hex characters (optionally 0x-prefixed) or a ZNK_/ZBG_/ZBR_ text address; an account's address (ZBC_) is no machine's key and is refused",
+    "int64": "decimal; negative only for an id, the one whole number without `min`",
     "uint64": "decimal",
     "uint32": "decimal",
     "uint8": "decimal 0-255",
     "hex32": "exactly 64 hex characters",
     "hexbytes": "hex of any even length, may be empty",
+    "voucher": "a voucher's QR text, ZBCV1:<8 hex>:<64 hex>, any letter case; it holds a private key. Secret: never printed",
     "string": "UTF-8 text",
     "file": "path of a local file whose bytes are used"
   },
@@ -80,9 +82,9 @@
       "type": 260,
       "name": "EscrowRequest",
       "binary": "zbc-escrow-request",
-      "recipient": "none",
+      "recipient": "from:proposed_sender",
       "needs_node": false,
-      "custom": null
+      "custom": "escrow_request"
     },
     {
       "command": "issue-token",
@@ -289,7 +291,7 @@
       "binary": null,
       "recipient": "none",
       "needs_node": false,
-      "custom": null
+      "custom": "store_file"
     },
     {
       "command": "setup-dataset",
@@ -418,15 +420,6 @@
       "custom": null
     },
     {
-      "command": "cancel-longevity",
-      "type": 53,
-      "name": "CancelLongevity",
-      "binary": "zbc-cancel-longevity",
-      "recipient": "none",
-      "needs_node": false,
-      "custom": null
-    },
-    {
       "command": "multisig",
       "type": 5,
       "name": "MultiSignature",
@@ -478,7 +471,7 @@
       "binary": "zbc-gateway-register",
       "recipient": "none",
       "needs_node": false,
-      "custom": null
+      "custom": "key_proof"
     },
     {
       "command": "unregister-gateway",
@@ -517,13 +510,13 @@
       "custom": null
     },
     {
-      "command": "relay-register",
+      "command": "register-relay",
       "type": 48,
       "name": "RegisterRelay",
       "binary": "zbc-relay-register",
       "recipient": "none",
       "needs_node": false,
-      "custom": null
+      "custom": "key_proof"
     },
     {
       "command": "relay-unregister",
@@ -592,6 +585,231 @@
       "command": "set-member-permissions",
       "type": 57,
       "name": "SetMemberPermissions",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": null
+    },
+    {
+      "command": "send-message",
+      "type": 0,
+      "name": "Empty",
+      "binary": null,
+      "recipient": "required",
+      "needs_node": false,
+      "custom": "send_message"
+    },
+    {
+      "command": "send-zbc-batch",
+      "type": 257,
+      "name": "SendZBCBatch",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "batch"
+    },
+    {
+      "command": "transfer-token-batch",
+      "type": 267,
+      "name": "TransferTokenBatch",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "batch"
+    },
+    {
+      "command": "voucher-create",
+      "type": 63,
+      "name": "CreateVoucher",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "voucher_create"
+    },
+    {
+      "command": "voucher-claim",
+      "type": 64,
+      "name": "ClaimVoucher",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "voucher_claim"
+    },
+    {
+      "command": "voucher-extend",
+      "type": 65,
+      "name": "ExtendVoucher",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": null
+    },
+    {
+      "command": "allowance-offer",
+      "type": 70,
+      "name": "OfferReplyAllowance",
+      "binary": null,
+      "recipient": "required",
+      "needs_node": false,
+      "custom": null
+    },
+    {
+      "command": "allowance-reply",
+      "type": 71,
+      "name": "AllowanceReply",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "allowance_reply"
+    },
+    {
+      "command": "place-stop-order",
+      "type": 278,
+      "name": "PlaceStopOrder",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": null
+    },
+    {
+      "command": "dfs-update-file",
+      "type": 264,
+      "name": "DFSUpdateFile",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": null
+    },
+    {
+      "command": "dfs-delete-file",
+      "type": 520,
+      "name": "DFSDeleteFile",
+      "binary": "zbc-dfs-delete-file",
+      "recipient": "none",
+      "needs_node": false,
+      "custom": null
+    },
+    {
+      "command": "fund-stored-file",
+      "type": 296,
+      "name": "FundStoredFile",
+      "binary": "zbc-fund-stored-file",
+      "recipient": "none",
+      "needs_node": false,
+      "custom": null
+    },
+    {
+      "command": "sender-list-mode",
+      "type": 3,
+      "name": "SetupAccountDataset",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "sender_list"
+    },
+    {
+      "command": "sender-list-add",
+      "type": 3,
+      "name": "SetupAccountDataset",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "sender_list"
+    },
+    {
+      "command": "sender-list-remove",
+      "type": 259,
+      "name": "RemoveAccountDataset",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "sender_list"
+    },
+    {
+      "command": "block-set",
+      "type": 66,
+      "name": "SetBlockLines",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "block_lines"
+    },
+    {
+      "command": "block-remove",
+      "type": 66,
+      "name": "SetBlockLines",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "block_lines"
+    },
+    {
+      "command": "set-transact-policy",
+      "type": 50,
+      "name": "SetTransactPolicy",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "transact_policy"
+    },
+    {
+      "command": "decline-escrow-request",
+      "type": 516,
+      "name": "DeclineEscrowRequest",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "decline"
+    },
+    {
+      "command": "fund-escrow-request",
+      "type": 1,
+      "name": "SendZBC",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "fund_escrow_request"
+    },
+    {
+      "command": "escrow-approve-when",
+      "type": 68,
+      "name": "ApproveEscrowWhen",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "escrow_fact"
+    },
+    {
+      "command": "declare-source",
+      "type": 69,
+      "name": "DeclareSource",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "outside_source"
+    },
+    {
+      "command": "link-account",
+      "type": 55,
+      "name": "LinkAccount",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "group_consent"
+    },
+    {
+      "command": "transfer-group-control",
+      "type": 58,
+      "name": "TransferGroupControl",
+      "binary": null,
+      "recipient": "none",
+      "needs_node": false,
+      "custom": "group_consent"
+    },
+    {
+      "command": "queue-attendance",
+      "type": 59,
+      "name": "QueueAttendance",
       "binary": null,
       "recipient": "none",
       "needs_node": false,

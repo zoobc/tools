@@ -4,7 +4,7 @@
   "type": 13,
   "command": "burn-token",
   "binary": "zbc-token-burn",
-  "description": "Burn a token; reclaims backing when redeemable.",
+  "description": "Burn units of a redeemable token: their share of the backing comes back to you. Any other token is refused.",
   "sender_key": "sender_privkey",
   "recipient": "none",
   "options": [
@@ -30,7 +30,8 @@
       "name": "amount",
       "kind": "int64",
       "required": true,
-      "help": "amount (atomic)"
+      "help": "amount (atomic)",
+      "min": 0
     }
   ],
   "body": [
@@ -49,5 +50,6 @@
     "token_id": "123456789",
     "amount": "1000"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
 }

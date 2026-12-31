@@ -24,7 +24,8 @@
       "name": "node_privkey",
       "kind": "privkey",
       "required": true,
-      "help": "the node's private key"
+      "help": "the node: its private key (64 hex; ed25519:<64 hex> on a chain with typed node keys), or the proof line ZBCNODE1:... its installer wrote (typed node keys; nothing secret)",
+      "env": "ZBC_NODE_KEY"
     }
   ],
   "body": [
@@ -46,6 +47,8 @@
   "notes": [
     "zbc-node-claim takes (node_privkey, owner_privkey).",
     "The envelope's recipient is the node's owner account, read from GET /api/v1/nodes (the entry whose node_public_key is the node key in lower-case hex; its account_address is the typed account in hex). A node key not in that list, or listed with no owner, is an error (exit 1).",
-    "When the signer is not the owner, the message is the claim notice \"Claim on your node <node key hex> announced at block H. It executes at block H+40320 unless you remove the node with your owner key.\", H = the latest block's height + 1; it replaces --message (and --encrypt seals it to the owner). The owner's own claim carries no message."
-  ]
+    "When the signer is not the owner, the message is the claim notice \"Claim on your node <node key hex>. It executes D blocks after the block that carries this claim, unless you remove the node with your owner key.\" D is the chain's wait, the member node_claim_delay_blocks of GET /api/v1/blockchain/fee-params when it is a whole number above 0, else 40320, written with a comma between groups of three digits (40,320). The notice names no block number: the block that carries the claim is not known when it is signed. It replaces --message (and --encrypt seals it to the owner). The owner's own claim carries no message.",
+    "On a chain with typed node keys the body differs: ../node-keys.md 4."
+  ],
+  "rules": []
 }

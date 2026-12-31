@@ -30,14 +30,17 @@
       "name": "min_signatures",
       "kind": "uint32",
       "required": true,
-      "help": "signatures required (N of M)"
+      "help": "signatures required (N of M)",
+      "min": 0
     },
     {
       "name": "nonce",
       "kind": "int64",
       "required": false,
       "help": "multisig account nonce",
-      "default": "0"
+      "default": "0",
+      "min_bytes": 1,
+      "min": 0
     },
     {
       "name": "signer_privkeys",
@@ -56,14 +59,15 @@
       "name": "amount",
       "kind": "int64",
       "required": true,
-      "help": "inner amount (atomic)"
+      "help": "inner amount (atomic)",
+      "min": 0
     },
     {
       "name": "inner_fee",
       "kind": "int64",
       "required": false,
-      "help": "inner fee (atomic)",
-      "default": "10000000"
+      "help": "inner fee (atomic); empty = the node's price for the inner payment, at least 10000000. A second signer gives the same inner_fee and --timestamp",
+      "min": 0
     }
   ],
   "body": [
@@ -124,7 +128,7 @@
       "name": "signatures",
       "encoding": "custom",
       "from": "signatures",
-      "computed": "sorted by the signer's 36-byte address hex: address (36) ‖ u32le 64 ‖ Ed25519(signer seed, signing digest of the inner bytes per signing.md section 4)"
+      "computed": "sorted by the signer's 36-byte address hex: address (36) ‖ u32le 64 ‖ Ed25519(signer seed, participant digest), participant digest = SHA3-256('ZBC-MSIG' (8 ASCII bytes) ‖ the chain's genesis hash (32) ‖ the multisig address (32) ‖ the inner bytes)"
     }
   ],
   "example": {
@@ -138,6 +142,14 @@
   },
   "notes": [
     "multisig address = SHA3-256(min_signatures u32le ‖ nonce u64le ‖ count u32le ‖ the participant addresses sorted bytewise).",
-    "The multisig account must be funded (send ZBC to its ZBC_ form) before the inner transaction can execute."
+    "The multisig account must be funded (send ZBC to its ZBC_ form) before the inner transaction can execute.",
+    "The inner fee has no default of its own (api.md 3c): left empty, the node is asked GET /api/v1/blockchain/estimate-fee?type=1&body_length=8&message_length=0 once the chain is known, and the higher of 10000000 and its answer is signed; a typed one stands and nothing is asked for it; with --offline, or without an answer, 10000000 is signed and standard error says that it is assumed.",
+    "The answer names inner_fee and inner_timestamp, with inner_tx_hash, also when the send did not succeed: a second signer gives both again (the inner fee, --timestamp) and so signs the same inner transaction.",
+    "Rule multisig_participant_tag: a participant signs the participant digest, which binds the chain and the multisig account, never the ordinary transaction digest of the inner bytes. So --genesis v1 is a usage error: the chain's genesis hash is needed.",
+    "inner_hash stays SHA3-256 of the inner bytes: it is the key the chain collects the signatures under, not what is signed.",
+    "The output names digest_form \"participant\" and participant_digest (hex)."
+  ],
+  "rules": [
+    "multisig_participant_tag"
   ]
 }

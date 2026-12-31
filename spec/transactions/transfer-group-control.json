@@ -1,0 +1,84 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "TransferGroupControl",
+  "type": 58,
+  "command": "transfer-group-control",
+  "binary": null,
+  "description": "Hand control of your group to another member; it consents with its key.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "message",
+    "encrypt"
+  ],
+  "needs_node": false,
+  "custom": "group_consent",
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "new_controller_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "private key (64 hex) of the member taking control; it signs its consent"
+    },
+    {
+      "name": "valid_until_height",
+      "kind": "uint32",
+      "required": true,
+      "help": "the consent expires after this block height",
+      "min": 0
+    },
+    {
+      "name": "link_seq",
+      "kind": "uint32",
+      "required": false,
+      "help": "the group's current link_seq",
+      "default": "0",
+      "min": 0
+    }
+  ],
+  "body": [
+    {
+      "name": "version",
+      "encoding": "literal",
+      "from": "version",
+      "value": "01"
+    },
+    {
+      "name": "new_controller",
+      "encoding": "custom",
+      "from": "new_controller",
+      "computed": "u8 36 ‖ the new controller's account: 00000000 ‖ its public key"
+    },
+    {
+      "name": "valid_until_height",
+      "encoding": "u32le",
+      "from": "valid_until_height"
+    },
+    {
+      "name": "link_seq",
+      "encoding": "u32le",
+      "from": "link_seq"
+    },
+    {
+      "name": "consent",
+      "encoding": "custom",
+      "from": "consent",
+      "computed": "u8 0 ‖ u16le 64 ‖ the new controller's Ed25519 signature: commands.md 9"
+    }
+  ],
+  "example": {
+    "new_controller_privkey": "1111111111111111111111111111111111111111111111111111111111111111",
+    "valid_until_height": "200000",
+    "link_seq": "3"
+  },
+  "notes": [
+    "commands.md 9."
+  ],
+  "rules": []
+}

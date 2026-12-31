@@ -1,0 +1,122 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "DeclareSource",
+  "type": 69,
+  "command": "declare-source",
+  "binary": null,
+  "description": "Declare an outside source: the registry nodes fetch an https URL at each round and attest what a JSON pointer finds there.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "message",
+    "encrypt"
+  ],
+  "needs_node": false,
+  "custom": "outside_source",
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "url",
+      "kind": "string",
+      "required": true,
+      "help": "https://<host name>/<path> (no IP address, no port)"
+    },
+    {
+      "name": "pointer",
+      "kind": "string",
+      "required": true,
+      "help": "RFC 6901 JSON pointer, e.g. /price ('' = the whole document)"
+    },
+    {
+      "name": "first_height",
+      "kind": "uint32",
+      "required": true,
+      "help": "the first round's block",
+      "min": 0
+    },
+    {
+      "name": "interval",
+      "kind": "uint32",
+      "required": true,
+      "help": "blocks between rounds (0 for one round, else at least 4)",
+      "min": 0
+    },
+    {
+      "name": "rounds",
+      "kind": "uint32",
+      "required": true,
+      "help": "1 to 1000",
+      "min": 0
+    },
+    {
+      "name": "form",
+      "kind": "string",
+      "required": true,
+      "help": "number | text"
+    },
+    {
+      "name": "decimals",
+      "kind": "uint8",
+      "required": false,
+      "help": "a number: rounded to 0 to 18 decimals",
+      "default": "0",
+      "min": 0
+    }
+  ],
+  "body": [
+    {
+      "name": "url",
+      "encoding": "str16",
+      "from": "url"
+    },
+    {
+      "name": "pointer",
+      "encoding": "str8",
+      "from": "pointer"
+    },
+    {
+      "name": "first_height",
+      "encoding": "u32le",
+      "from": "first_height"
+    },
+    {
+      "name": "interval",
+      "encoding": "u32le",
+      "from": "interval"
+    },
+    {
+      "name": "rounds",
+      "encoding": "u16le",
+      "from": "rounds"
+    },
+    {
+      "name": "form",
+      "encoding": "custom",
+      "from": "form",
+      "computed": "u8: 0 number, 1 text"
+    },
+    {
+      "name": "decimals",
+      "encoding": "u8",
+      "from": "decimals"
+    }
+  ],
+  "example": {
+    "url": "https://prices.example.org/zbc",
+    "pointer": "/price",
+    "first_height": "200000",
+    "interval": "240",
+    "rounds": "30",
+    "form": "number",
+    "decimals": "8"
+  },
+  "notes": [
+    "commands.md 8: what a URL, a pointer and the rounds must be."
+  ],
+  "rules": []
+}

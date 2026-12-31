@@ -24,7 +24,8 @@
       "name": "target_tx_id",
       "kind": "int64",
       "required": true,
-      "help": "the transaction whose record to close, as its int64 id (not 0)"
+      "help": "the transaction whose record to close, as its int64 id (not 0)",
+      "not_zero": true
     }
   ],
   "body": [
@@ -41,5 +42,6 @@
     "Also zbc-cli close-longevity.",
     "Only the target's owner may close it (the account that sent it; for a group member, any member of that group).",
     "Nothing is refunded: the owner's own survival and every top-up alike go to the longevity node pool (rule survival_field)."
-  ]
+  ],
+  "rules": []
 }

@@ -12,7 +12,7 @@
     "encrypt"
   ],
   "needs_node": false,
-  "custom": null,
+  "custom": "key_proof",
   "params": [
     {
       "name": "sender_privkey",
@@ -24,19 +24,35 @@
       "name": "gateway_key",
       "kind": "key",
       "required": true,
-      "help": "gateway public key: 64 hex (zbc-cli) or ZBG_ address (zbc-gateway-register)"
+      "help": "gateway public key: 64 hex or ZBG_ address"
     },
     {
       "name": "domain",
       "kind": "string",
       "required": true,
-      "help": "public domain, 1-256 chars"
+      "help": "public domain, 1-256 bytes",
+      "min_bytes": 1,
+      "max_bytes": 256
     },
     {
       "name": "url",
       "kind": "string",
       "required": true,
-      "help": "base URL"
+      "help": "base URL",
+      "min_bytes": 1
+    },
+    {
+      "name": "gateway_privkey",
+      "kind": "privkey",
+      "required": false,
+      "help": "the gateway key's own private key (64 hex), which signs the registration",
+      "env": "ZBC_REGISTERED_KEY"
+    },
+    {
+      "name": "key_proof",
+      "kind": "hexbytes",
+      "required": false,
+      "help": "instead of gateway_privkey: the 64-byte proof the gateway key made for this registration, 128 hex"
     }
   ],
   "body": [
@@ -54,14 +70,27 @@
       "name": "url",
       "encoding": "str32",
       "from": "url"
+    },
+    {
+      "name": "key_proof",
+      "encoding": "custom",
+      "from": "key_proof",
+      "computed": "64 bytes: Ed25519(the gateway key's seed, 'ZBC-REGISTER-GATEWAY' ‖ the chain's genesis hash (32) ‖ the sender's 36-byte account ‖ the body before it), or the key_proof given; rule registry_key_proof_of_possession"
     }
   ],
   "example": {
-    "gateway_key": "2222222222222222222222222222222222222222222222222222222222222222",
+    "gateway_key": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
     "domain": "gw.example.org",
-    "url": "https://gw.example.org"
+    "url": "https://gw.example.org",
+    "gateway_privkey": "2222222222222222222222222222222222222222222222222222222222222222"
   },
   "notes": [
-    "zbc-gateway-register names its first field owner_privkey."
+    "zbc-gateway-register names its first field owner_privkey.",
+    "Exactly one of the registered key's private key and key_proof is given; a registration without the proof is refused by the chain (rule registry_key_proof_of_possession), and here before signing.",
+    "The proof binds the chain: --genesis v1 is a usage error.",
+    "A private key that is not the registered key's is a usage error; a key_proof the registered key did not make for this sender, chain, key, domain and url is exit 10 (verify_failed). Nothing is signed in either case."
+  ],
+  "rules": [
+    "registry_key_proof_of_possession"
   ]
 }

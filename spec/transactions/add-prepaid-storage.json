@@ -24,7 +24,8 @@
       "name": "amount",
       "kind": "int64",
       "required": true,
-      "help": "atomic ZBC"
+      "help": "atomic ZBC",
+      "min": 0
     }
   ],
   "body": [
@@ -37,5 +38,6 @@
   "example": {
     "amount": "100000000"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
 }

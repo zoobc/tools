@@ -1,0 +1,45 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "SetBlockLines",
+  "type": 66,
+  "command": "block-remove",
+  "binary": null,
+  "description": "Remove lines of your blocking list.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "holder",
+    "chain"
+  ],
+  "needs_node": false,
+  "custom": "block_lines",
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "lines",
+      "kind": "string",
+      "required": true,
+      "help": "\"<kind|everything> <everybody|me|address|64-hex entry>\", comma separated"
+    }
+  ],
+  "body": [
+    {
+      "name": "lines",
+      "encoding": "custom",
+      "from": "lines",
+      "computed": "as block-set, with op 0 (remove)"
+    }
+  ],
+  "example": {
+    "lines": "games everybody,games ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I,funds 1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "notes": [
+    "commands.md 11."
+  ],
+  "rules": []
+}

@@ -9,9 +9,20 @@ Every value in the vectors is what the C++ tools printed; nothing is computed he
 regenerates into a temporary directory and fails if any file differs from the committed one,
 which is what CI runs. A tiny local HTTP server stands in for a node during the three
 node-registration commands, whose proof of ownership needs a reference block (and claim-node the
-node registry, for the owner it notifies).
+node registry, for the owner it notifies); standin_node.py for the runs of commands.json, whose
+cases are in command_cases.py.
+
+The C++ tools are those of node release 0.7.3. One kind of vector they no longer print is KEPT
+as committed, and every run lists it: the layout with bare node keys (chains started before
+0.7.2). The tools build typed node keys only; the typed forms are in node-keys.json, and this
+script runs the tools on each of them. Nothing else: a vector the tools do not print is not a
+vector.
+
+Where what is signed depends on a chain rule, the tools are told offline that the rule is in
+force (--rule <name>=on), for every rule the command's description names: the vectors are the
+forms of the chains of 0.7.2 and later.
 """
-import argparse, json, os, pathlib, shutil, subprocess, sys, tempfile, threading
+import argparse, base64, hashlib, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -25,9 +36,12 @@ SEED_2 = "22" * 32
 MNEMONIC = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 A_V = "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX"
 A_1 = "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I"
+# The quantum account of the secret 11 x 32 (addresses.md 2a), and the same 32 bytes with the common checksum.
+Q_1 = "ZBQ_BXR7VTNC_3CCADZPJ_MZP6XD3X_SE7NUBC5_F3KCJKA2_NC7UTRN4_JULXJYHK"
+Q_1_COMMON_CHECKSUM = "ZBQ_BXR7VTNC_3CCADZPJ_MZP6XD3X_SE7NUBC5_F3KCJKA2_NC7UTRN4_JULUOKFC"
 Z_V = "ZBS_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJBNBJQ"   # the vector key's bytes as a ZBS_ (dataset) address
+NODE_NAME = "ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7"   # a node's name: the reader gives its account, type 17
 PUB_1 = "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737"   # public key of SEED_1 (A_1 as 64 hex)
-V_SIG_1 = "4cdf8cafca5d06dd6c81c5460c9affec7eada96a63943e485b673ae33da6330570885a8b3f5dd752cbbe2b4404ae9402cdd2f6c36a09941e5d8546dbdd4ef10b"  # sign-message(SEED_1, "hello zoobc")
 REF_BLOCK = {"block_hash": "5a" * 32, "height": 1000}
 # GET /api/v1/nodes as the stand-in node answers it. claim-node reads it for the node's owner, the transaction's recipient
 # (node 0.6.1, rule claim_notifies_owner): node key 22..22 is registered to the vector key itself (SEED_V), node key 33..33
@@ -38,8 +52,8 @@ NODE_REGISTRY = {"nodes": [
     {"node_public_key": "17cb79fb2b4120f2b1ec65e4198d6e08b28e813feb01e4a400839b85e18080ce",
      "account_address": "00000000" + PUB_1, "registration_status": 0}]}
 # ZBC-MSG-v1 vectors frozen when v2 shipped (2026-10-19): the tools no longer PRODUCE v1 signatures, but
-# verify-message accepts them until MESSAGE_SIGNING_V1_SUNSET (2026-12-01T00:00:00Z). Ports keep verifying
-# these until then; remove them, and the two v1 cases in cli.json, after the sunset.
+# verify-message accepted them until MESSAGE_SIGNING_V1_SUNSET (2026-12-01T00:00:00Z), which has passed: every
+# port checks that they are refused now, and with an earlier clock that they still verify.
 LEGACY_V1_MESSAGE_VECTORS = [
  {
   "seed": "1111111111111111111111111111111111111111111111111111111111111111",
@@ -109,6 +123,33 @@ LEGACY_V1_MESSAGE_VECTORS = [
  }
 ]
 
+# ---- what the 0.7.2 tools no longer print: kept as committed, never silently ----------------
+BARE = "bare node keys: the 0.7.2 tools build typed node keys only (node-keys.json has the typed form)"
+KEPT_NODE_NAME = "bare node keys: the 0.7.2 tools print the name of a typed key only (the name is worked out again here, addresses.md 2)"
+# Every kept entry by file and name, with its reason. The list is exact: a run that keeps another entry, or one fewer, fails, and
+# a vector that differs from what the tools print and is not named here fails --check.
+KEPT = {
+    "transactions-all.json": {name: BARE for name in (
+        "register-node/example", "update-node/example", "remove-node/example", "claim-node/example", "claim-node/other-claimer",
+        "fee-vote-commit/example", "fee-vote-reveal/example", "governance-vote/example")},
+    "keys.json": {"node_address of " + name: KEPT_NODE_NAME for name in (
+        "seed 51bae95d", "seed 11111111", "seed 22222222", "seed 00000000", "seed ffffffff", "seed 9d61b19d",
+        "wallet account 0", "wallet account 1", "wallet account 2",
+        "wallet account 0 with a passphrase", "wallet account 1 with a passphrase", "wallet account 2 with a passphrase")},
+}
+kept = []   # (file, name) of this run
+def keep(file, name):
+    if name not in KEPT.get(file, {}): sys.exit("%s: %s is not in the list of what may be kept" % (file, name))
+    kept.append((file, name))
+def bare_node_name(public_key_hex):
+    """The ZNK_ text of a bare Ed25519 key (addresses.md 2), which the tools no longer print."""
+    k = bytes.fromhex(public_key_hex); b32 = base64.b32encode(k + hashlib.sha3_256(k + b"ZNK").digest()[:3]).decode()
+    return "ZNK" + "".join("_" + b32[i:i + 8] for i in range(0, 56, 8))
+_committed = {}
+def committed(name):
+    if name not in _committed: _committed[name] = json.loads((ROOT / "spec" / "vectors" / name).read_text())
+    return _committed[name]
+
 BIN = None
 def run(args, stdin=None, env_set=None):
     env = dict(os.environ)
@@ -131,22 +172,24 @@ def keys_vectors():
     seeds = [SEED_V, SEED_1, SEED_2, "00" * 31 + "01", "ff" * 32,
              "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]  # RFC 8032 test 1 seed
     out = []
+    was = {k["seed"]: k for k in committed("keys.json")["seeds"]}
     for s in seeds:
         a = must_json(*run([str(BIN / "zbc-account-from-key"), s]), "account-from-key")
-        n = must_json(*run([str(BIN / "zbc-node-from-key"), s]), "node-from-key")
-        assert a["public_key"] == n["public_key"]
-        out.append({"seed": s, "public_key": a["public_key"], "address": a["account_address"], "node_address": n["node_address"]})
+        assert a["public_key"] == was[s]["public_key"]
+        keep("keys.json", "node_address of seed " + s[:8])
+        out.append({"seed": s, "public_key": a["public_key"], "address": a["account_address"], "node_address": bare_node_name(a["public_key"])})
     wallets = []
     for passphrase in ("", "TREZOR"):
         args = [str(BIN / "zbc-wallet-gen"), "--mnemonic", MNEMONIC, "--count", "3"]
         if passphrase: args += ["--password", passphrase]
         w = must_json(*run(args), "wallet-gen")
-        wn = must_json(*run(args + ["--node"]), "wallet-gen --node")
+        was_w = next(x for x in committed("keys.json")["wallets"] if x["passphrase"] == passphrase)["accounts"]
         accts = []
-        for a, n in zip(w["accounts"], wn["accounts"]):
-            assert a["private_key"] == n["private_key"]
+        for a, n in zip(w["accounts"], was_w):
+            assert a["private_key"] == n["seed"]
+            keep("keys.json", "node_address of wallet account %d%s" % (a["account"], " with a passphrase" if passphrase else ""))
             accts.append({"index": a["account"], "path": a["path"], "seed": a["private_key"], "public_key": a["public_key"],
-                          "address": a["address"], "node_address": n["address"]})
+                          "address": a["address"], "node_address": bare_node_name(a["public_key"])})
         wallets.append({"mnemonic": MNEMONIC, "passphrase": passphrase, "accounts": accts})
     return {"description": "Ed25519 seed -> public key -> ZBC_ account address and ZNK_ node address (signing.md 1, addresses.md 2); "
                            "BIP-39 mnemonic + passphrase -> SLIP-10 m/44'/883'/<index>' accounts.",
@@ -170,6 +213,10 @@ def bech32_encode(hrp, data):
     pm = polymod(hrpx + d + [0] * 6) ^ 1
     return hrp + "1" + "".join(CS[x] for x in d) + "".join(CS[(pm >> 5 * (5 - i)) & 31] for i in range(6))
 
+CARDANO_BASE = bech32_encode("addr", bytes([0x01]) + bytes(range(1, 29)) + bytes(range(101, 129)))      # payment key + stake key
+CARDANO_REWARD = bech32_encode("stake", bytes([0xe1]) + bytes(range(1, 29)))
+CARDANO_SCRIPT = bech32_encode("addr", bytes([0x71]) + bytes(range(1, 29)))                             # enterprise address of a script
+CARDANO_TESTNET = bech32_encode("addr_test", bytes([0x60]) + bytes(range(1, 29)))
 ADDRESS_INPUTS = [
     A_V, A_1, A_1.lower(), A_1.replace("_", "-"), "ZBC-2BFLEMTU_FO2KWOQT-NC6UMFPE_43ICESVX-DIAWXL4F_ECRTFSLX-Q43UIV2I",
     "ZNK_" + A_1[4:],                       # ZBC_ body behind a ZNK_ prefix: bad checksum (the prefix is hashed)
@@ -189,19 +236,28 @@ ADDRESS_INPUTS = [
     "addr1vx2fxv2umyhttkxyxp8x0dlpdt3k6cwng5pxj3jhsydzer3jcu5d8ps",       # not a valid enterprise address
     bech32_encode("addr", bytes([0x61]) + bytes(range(1, 29))),            # a valid one: header 0x61 + 28-byte key hash
     "", "hello", "ZBC_",
+    # what the reader of 0.7.2 refuses or reads otherwise than the reader before it (addresses.md 3)
+    "0xD8dA6BF26964aF9D7eEd9e03E53415D37aA96045",                          # mixed case, one letter's case wrong: EIP-55 fails
+    "0xD8DA6BF26964AF9D7EED9E03E53415D37AA96045",                          # one case: no checksum to fail
+    CARDANO_BASE, CARDANO_BASE.upper(), CARDANO_REWARD, CARDANO_SCRIPT, CARDANO_TESTNET,
+    "ZTX_" + A_1[4:], "ZBG_" + A_1[4:], "ZBR_" + A_1[4:], "ZXX_" + A_1[4:],
+    "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5",                          # a bech32 Bitcoin address with one character wrong
+    "TJRabPrwbZy45sbavfcjinPJC18kjpRTv9",                                  # a Tron address with one character wrong
+    "abcdefghijkmnopqrstuvwxyzabcdefghijkmnopq", "ABCDEFGHJKLMNPQRSTUVWXYZABCDEFGHJKLMNPQRS",   # base58 in one case: no Solana key without the chain named
     # the 59-character rule (addresses.md 2): separators and whitespace are cosmetic, case is free
     A_V.replace("_", ""), A_1.replace("_", "").lower(), "ZBS" + A_V[3:].replace("_", ""),
     A_V[:28] + " " + A_V[28:], A_V.replace("_", "\t"), "  " + A_V.replace("_", "-") + "\n",
     "ZNK" + A_V[3:].replace("_", ""),                                       # bare form is ZooBC only behind ZBC/ZBS: bad checksum anyway
     "zbc" + A_V[3:].replace("_", "").lower()[:55] + "8",                   # bare form with a character outside base32
     A_V.replace("_", "")[:58],                                             # 58 significant characters
-    # detection reads no bare ZNK form, so these reach the reference's fallback (parse_address in tx_common.h): type 0, label "ZBC"
+    # a node's name without separators, and with spaces for them
     "ZNK2BFLEMTUFO2KWOQTNC6UMFPE43ICESVXDIAWXL4FECRTFSLXQ43WTXZ7", "ZNK 2BFLEMTU FO2KWOQT NC6UMFPE 43ICESVX DIAWXL4F ECRTFSLX Q43WTXZ7",
     Z_V,                                                                    # a genuine ZBS_ address: type 10
+    # a quantum account (type 18): its checksum covers the four type bytes too
+    Q_1, Q_1.lower(), Q_1.replace("_", ""), Q_1.replace("_", " "), Q_1[:-1] + "J", Q_1_COMMON_CHECKSUM, "ZBC" + Q_1[3:], "ZNK" + Q_1[3:],
 ]
-# --chain: the hinted reading first; for btc/ada/xrp/trx/xtz an address detection reads as another chain is refused. When the
-# hinted reading fails, the reference's fallback still takes 0x+40 hex (label "ETH (compact)"), a Bitcoin address only behind
-# 1/3/bc1/tb1/bcrt1 ("BTC P2PKH" ...), ZBC/ZNK text ("ZBC"), ZBS text ("DATASET") and 64 hex ("ZBC"), on the string as given.
+# --chain: the hinted reading; for btc/ada/xrp/trx/xtz an address detection reads as another chain is refused. A reading that
+# fails is the answer: nothing reads the text a second time.
 CHAIN_INPUTS = [
     ("eth", "d8da6bf26964af9d7eed9e03e53415d37aa96045"), ("zbc", "5e8eb28dccaa94a992f7169fa67966207d96aa55df7d24d2d6ec1f538c9f2152"),
     ("sol", "11111111111111111111111111111111"), ("btc", "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"),
@@ -216,14 +272,27 @@ CHAIN_INPUTS = [
     ("sol", "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"), ("sol", "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3"),
     ("dot", "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr"),
     ("zbc", "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"), ("zbc", "11111111111111111111111111111111"), ("zbs", A_V),
+    ("eth", "0xD8dA6BF26964aF9D7eEd9e03E53415D37aA96045"), ("eth", "D8dA6BF26964aF9D7eEd9e03E53415D37aA96045"),
+    ("sol", "abcdefghijkmnopqrstuvwxyzabcdefghijkmnopq"), ("ada", CARDANO_BASE), ("bitcoin", "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"),
+    ("nochain", A_V), ("nochain", "5e8eb28dccaa94a992f7169fa67966207d96aa55df7d24d2d6ec1f538c9f2152"),
+    ("zbc", "ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7"), ("zbc", "ZBG_" + A_1[4:]),
+    ("zbc", Q_1), ("zbs", Q_1), ("eth", Q_1), ("btc", Q_1), ("btc", Q_1.replace("_", "")), ("nochain", Q_1),
 ]
 def decode_recipient(unsigned_hex):
     """Recipient field of the envelope: offset 4+1+8+36 = 49; type int32 LE then the payload."""
     b = bytes.fromhex(unsigned_hex)
     t = int.from_bytes(b[49:53], "little", signed=True)
-    sizes = {0: 32, 1: 20, 4: 20, 5: 20, 6: 20, 7: 20, 8: 32, 9: 32, 10: 32, 11: 32, 12: 32, 13: 28, 14: 20, 15: 20, 16: 20}
+    sizes = {0: 32, 1: 20, 4: 20, 5: 20, 6: 20, 7: 20, 8: 32, 9: 32, 10: 32, 11: 32, 12: 32, 13: 28, 14: 20, 15: 20, 16: 20, 17: 32, 18: 32}
     n = sizes[t]
     return t, b[49:53 + n].hex()
+def node_name(text, chain, refusal):
+    """A node's name (ZNK_): refused as a recipient (`account` false), and read as type 17 wherever the tools only name an account.
+    The bytes are those sender-list-entry prints, which pays nobody; None for any other refusal."""
+    if "a node's own account (type 17) receives nothing" not in (refusal.get("error") or ""): return None
+    j = must_json(*cli("sender-list-entry", text, A_1, *(["--chain", chain] if chain else []), "--genesis", GENESIS, "--offline"), "sender-list-entry " + text)
+    assert j["holder"].startswith("11000000") and len(j["holder"]) == 72, j
+    return {"input": text, **({"chain": chain} if chain else {}), "valid": True, "account": False, "account_type": 17, "address_bytes": j["holder"], "type_label": "Node"}
+
 def addresses_vectors():
     out = []
     for a in ADDRESS_INPUTS:
@@ -233,24 +302,27 @@ def addresses_vectors():
             # zbc-send (the standalone) also names the type; same decoder, so the bytes must agree
             k = must_json(*run([str(BIN / "zbc-send"), SEED_V, a, "1", "--fee", "1", "--timestamp", "1", "--genesis", "v1", "--offline"]), "zbc-send " + a)
             assert k["unsigned_bytes"] == j["unsigned_bytes"], a
-            out.append({"input": a, "valid": True, "account_type": t, "address_bytes": typed, "type_label": k["recipient_type"], "display": k["recipient"]})
+            new = {"input": a, "valid": True, "account_type": t, "address_bytes": typed, "type_label": k["recipient_type"], "display": k["recipient"]}
+            out.append(new)
         else:
             j = json.loads(o) if o.strip().startswith("{") else {}
-            out.append({"input": a, "valid": False, "exit_code": rc, "error_class": j.get("error_class")})
+            out.append(node_name(a, "", j) or {"input": a, "valid": False, "exit_code": rc, "error_class": j.get("error_class")})
     for chain, a in CHAIN_INPUTS:
         rc, o, e = cli("send-zbc", SEED_V, a, "1", "--chain", chain, "--fee", "1", "--timestamp", "1", "--genesis", "v1", "--offline")
         if rc == 0:
             j = json.loads(o); t, typed = decode_recipient(j["unsigned_bytes"])
             k = must_json(*run([str(BIN / "zbc-send"), SEED_V, a, "1", "--chain", chain, "--fee", "1", "--timestamp", "1", "--genesis", "v1", "--offline"]), "zbc-send --chain " + a)
             assert k["unsigned_bytes"] == j["unsigned_bytes"], a
-            out.append({"input": a, "chain": chain, "valid": True, "account_type": t, "address_bytes": typed, "type_label": k["recipient_type"], "display": k["recipient"]})
+            new = {"input": a, "chain": chain, "valid": True, "account_type": t, "address_bytes": typed, "type_label": k["recipient_type"], "display": k["recipient"]}
+            out.append(new)
         else:
             j = json.loads(o) if o.strip().startswith("{") else {}
-            out.append({"input": a, "chain": chain, "valid": False, "exit_code": rc, "error_class": j.get("error_class")})
+            out.append(node_name(a, chain, j) or {"input": a, "chain": chain, "valid": False, "exit_code": rc, "error_class": j.get("error_class")})
     return {"description": "What parse_address (addresses.md 3) makes of each input as a send-zbc recipient: valid or not, the account type and "
                            "the full typed address bytes (4-byte type LE + payload). `chain` = the --chain option. `type_label` is the recipient_type the "
-                           "tools print (the account type's name, or the fallback reading's label, addresses.md 3); `display` is zbc-send's "
-                           "recipient. Produced by zbc-cli send-zbc --offline and zbc-send.",
+                           "tools print (the account type's name); `display` is zbc-send's recipient. A node's name (ZNK_) is read as the node's own "
+                           "account, type 17, and refused wherever an ACCOUNT is asked (`account` false: addresses.md 3, `account_texts` of "
+                           "node-keys.json): its bytes are those sender-list-entry prints. The rest is produced by zbc-cli send-zbc --offline and zbc-send.",
             "vectors": out}
 
 # ---------------------------------------------------------------- messages ------------------
@@ -365,23 +437,37 @@ class FakeNode(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 def transaction_vector(name, spec, params, *, key=SEED_V, fee=FEE, ts=T0, genesis=GENESIS, message=None, escrow=None, extra_args=(), api=None, files=None,
-                       registry=None):
+                       registry=None, chain=None, options=None):
     cmd = spec["command"]
+    if name in KEPT["transactions-all.json"]:   # the tools no longer print it: the committed vector stays, with the parameters the description has today
+        old = next(v for v in committed("transactions-all.json")["vectors"] if v["name"] == name)
+        keep("transactions-all.json", name)
+        return {**old, "params": {p["name"]: old["params"].get(p["name"], p.get("default", "")) for p in spec["params"][1:]}}
+    env = {}
+    if key.startswith("ed25519:"):   # a node's key is never on the tools' command line
+        env["ZBC_NODE_KEY"] = key
     if spec["binary"] and not spec.get("_cli", True):
         argv = [str(BIN / spec["binary"])]
     else:
         argv = [str(BIN / "zbc-cli"), cmd]
-    argv.append(key)
+    argv.append("@env" if env else key)
     option_args = []
     for p in spec["params"][1:]:
         v = params.get(p["name"], p.get("default", ""))
         if p["kind"] == "file": v = files[p["name"]]
+        if spec["custom"] == "key_proof" and p["kind"] == "privkey":
+            # the registered key never goes on the tools' command line: ZBC_REGISTERED_KEY holds it. Offline the rule is stated.
+            env["ZBC_REGISTERED_KEY"] = v; v = "@env"
+        if spec["custom"] == "key_proof" and p["name"] == "key_proof" and not v: continue
         if cmd == "liquid-payment" and p["name"] == "token_id":
             # zbc-liquid-pay takes the token as --token; zbc-cli liquid-payment has no token at all
             if int(v or 0) != 0: option_args += ["--token", str(v)]
             continue
         argv.append(str(v))
     argv += option_args
+    for rule in spec.get("rules", []): argv += ["--rule", rule + "=on"]
+    if chain: argv += ["--chain", chain]
+    for k, v in (options or {}).items(): argv += ["--" + k] + ([] if v is True else [str(v)])
     argv += ["--fee", str(fee), "--timestamp", str(ts), "--genesis", genesis, "--offline"]
     if message is not None: argv += ["--message", message]
     if escrow:
@@ -389,7 +475,7 @@ def transaction_vector(name, spec, params, *, key=SEED_V, fee=FEE, ts=T0, genesi
         if escrow.get("instruction"): argv += ["--escrow-instruction", escrow["instruction"]]
     if api: argv += ["--api", api]
     argv += list(extra_args)
-    j = must_json(*run(argv), name)
+    j = must_json(*run(argv, env_set=env), name)
     assert j["transaction_type"] == spec["type"], (name, j["transaction_type"], spec["type"])
     rec = {"name": name, "command": cmd, "type": spec["type"], "key": key,
            "params": {p["name"]: str(params.get(p["name"], p.get("default", ""))) for p in spec["params"][1:]},
@@ -401,7 +487,14 @@ def transaction_vector(name, spec, params, *, key=SEED_V, fee=FEE, ts=T0, genesi
         rec["files"] = {k: pathlib.Path(v).read_bytes().hex() for k, v in files.items()}
     if registry is not None:
         rec["node_registry"] = registry
+    if chain: rec["chain"] = chain
+    if options: rec["options"] = options
     return rec
+
+# Commands added after the first vectors: they come last, so that a new command moves no other vector's timestamp.
+LATER = ("send-message", "voucher-extend", "allowance-offer", "place-stop-order", "dfs-update-file", "dfs-delete-file", "fund-stored-file", "sender-list-mode",
+         "sender-list-add", "sender-list-remove", "block-set", "block-remove", "set-transact-policy", "decline-escrow-request", "escrow-approve-when",
+         "declare-source", "link-account", "transfer-group-control", "queue-attendance")
 
 def transactions_vectors():
     rc, listing, _ = cli("list"); assert rc == 0
@@ -422,7 +515,7 @@ def transactions_vectors():
                                    escrow={"approver": A_V, "commission": 5000, "timeout": 1800000000, "instruction": "ship first"}))
     core.append(transaction_vector("send-zbc/other-sender", send, {"recipient": A_V, "amount": "1"}, key=SEED_1, ts=T0 + 5))
     core.append(transaction_vector("send-zbc/large-fee-above-2^53", send, {"recipient": A_V, "amount": "100000000"}, ts=T0 + 6, fee=9007199254740995))
-    core.append(transaction_vector("send-zbc/hex-recipient", send, {"recipient": "5e8eb28dccaa94a992f7169fa67966207d96aa55df7d24d2d6ec1f538c9f2152", "amount": "7"}, ts=T0 + 7))
+    core.append(transaction_vector("send-zbc/hex-recipient", send, {"recipient": "5e8eb28dccaa94a992f7169fa67966207d96aa55df7d24d2d6ec1f538c9f2152", "amount": "7"}, ts=T0 + 7, chain="zbc"))
     core.append(transaction_vector("send-zbc/eth-recipient", send, {"recipient": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045", "amount": "100000000"}, ts=T0 + 8))
     core.append(transaction_vector("send-zbc/signing-v1", send, {"recipient": A_V, "amount": "100000000"}, ts=T0, genesis="v1"))
     core.append(transaction_vector("send-zbc/other-genesis", send, {"recipient": A_V, "amount": "100000000"}, ts=T0, genesis=GENESIS_B))
@@ -436,16 +529,21 @@ def transactions_vectors():
     tmp = tempfile.mkdtemp()
     try:
         content = pathlib.Path(tmp) / "hello.txt"; content.write_bytes(b"hello zoobc\n")
-        for i, (cmd, s) in enumerate(sorted(specs.items())):
+        listed = [c for c in sorted(specs) if not specs[c].get("vector", {}).get("file")]   # commands.json has the others
+        for i, cmd in enumerate([c for c in listed if c not in LATER] + list(LATER)):
+            s = specs[cmd]
             ex = s["example"]
             kw = {"ts": T0 + 100 + i}
             if s["needs_node"]: kw["api"] = "http://127.0.0.1:%d" % port
             if any(p["kind"] == "file" for p in s["params"]): kw["files"] = {"content_file": str(content)}
             if s["command"] == "liquid-payment": kw["extra_args"] = ()
             if s["command"] == "claim-node": kw["registry"] = NODE_REGISTRY
+            for k in ("options", "genesis", "message", "chain", "key"):
+                if k in s.get("vector", {}): kw[k] = s["vector"][k]
             every.append(transaction_vector("%s/example" % cmd, s, ex, **kw))
         lp = specs["liquid-payment"]; lp2 = dict(lp); lp2["_cli"] = False
         every.append(transaction_vector("liquid-payment/token", lp2, {"recipient": A_1, "amount": "500000000", "complete_minutes": "60", "token_id": "123456789"}, ts=T0 + 200))
+        every.append(transaction_vector("store-file/private-allow", specs["store-file"], specs["store-file"]["example"], ts=T0 + 202, options={"private": True, "allow": A_1}))
         # someone else's claim: the recipient is the owner (SEED_1's account) and the message is the notice
         every.append(transaction_vector("claim-node/other-claimer", specs["claim-node"], {"node_privkey": "33" * 32}, ts=T0 + 201,
                                         api="http://127.0.0.1:%d" % port, registry=NODE_REGISTRY))
@@ -456,24 +554,55 @@ def transactions_vectors():
             "transaction_bytes = unsigned || signature, transaction_hash = SHA3-256(transaction_bytes), and the submit payload. "
             "`genesis` = the chain signed for ('v1' = legacy bare digest). `reference_block` is the block a proof of ownership used. "
             "`node_registry` (claim-node) is GET /api/v1/nodes as the stand-in node answered it: the recipient is the node's owner, and "
-            "when the signer is not the owner the message is the claim notice, H = reference_block height + 1.")
+            "when the signer is not the owner the message is the claim notice. `chain` = the --chain option, `options` = the command's "
+            "own options (--private, --allow ...), each as the description of the command names it.")
     return ({"description": desc + " Core set: SendZBC and ApprovalEscrow.", "vectors": core},
             {"description": desc + " One vector per transaction type, from each spec/transactions example.", "vectors": every})
 
 # ---------------------------------------------------------------- cli behaviour -------------
+def new_key_cases():
+    """update-node never takes ZBC_NEW_NODE_KEY unless the command names it (cli-contract.md 1): (name, arguments, stdin)."""
+    offline = ["--genesis", GENESIS, "--offline"]
+    return [("a stake update with ZBC_NEW_NODE_KEY left in the environment", ["update-node", SEED_V, NODE_NAME, "1"] + offline, None),
+            ("a stake update in the JSON with ZBC_NEW_NODE_KEY left in the environment", ["update-node", "--json-input"] + offline,
+             json.dumps({"sender_privkey": SEED_V, "node_privkey": NODE_NAME, "locked_balance": "1"}))]
+
+def node_account_cases():
+    """A node's own account (type 17) as recipient or escrow approver is refused before anything is asked or signed
+    (addresses.md 3): (name, arguments, stdin, words the error holds)."""
+    receives, approves = "a node's own account (type 17) receives nothing: name its owner's account", "a node's own account (type 17) approves no escrow"
+    offline, online = ["--genesis", GENESIS, "--offline"], ["--genesis", GENESIS, "--api", "http://127.0.0.1:9", "--timeout", "2"]   # nobody listens there: 3 if it were asked
+    escrow = ["--escrow-timeout", "1800000000", "--escrow-approver", NODE_NAME]
+    js = {"sender_privkey": SEED_V, "recipient": A_1, "amount": "1"}
+    return [
+        ("a node's account as recipient, offline", ["send-zbc", SEED_V, NODE_NAME, "1"] + offline, None, receives),
+        ("a node's account as recipient, online: refused before the node is asked", ["send-zbc", SEED_V, NODE_NAME, "1"] + online, None, receives),
+        ("a node's account as recipient, --chain zbc", ["send-zbc", SEED_V, NODE_NAME, "1", "--chain", "zbc"] + offline, None, receives),
+        ("a node's account as recipient in the JSON", ["send-zbc", "--json-input"] + offline, json.dumps({**js, "recipient": NODE_NAME}), receives),
+        ("a node's account as a token's recipient", ["transfer-token", SEED_V, NODE_NAME, "42", "1"] + offline, None, receives),
+        ("a node's account as a message's recipient", ["send-message", SEED_V, NODE_NAME, "--message", "hello"] + offline, None, receives),
+        ("a node's account as the payer an escrow request goes to", ["escrow-request", SEED_V, NODE_NAME, "1", A_1, "0", "1900000000"] + offline, None, receives),
+        ("a node's account as escrow approver, offline", ["send-zbc", SEED_V, A_1, "1"] + escrow + offline, None, approves),
+        ("a node's account as escrow approver, online: refused before the node is asked", ["send-zbc", SEED_V, A_1, "1"] + escrow + online, None, approves),
+        ("a node's account as escrow approver in the JSON", ["send-zbc", "--json-input"] + offline, json.dumps({**js, "escrow": {"approver": NODE_NAME, "timeout": 1800000000}}), approves),
+        ("a node's account as the approver an escrow request names", ["escrow-request", SEED_V, A_1, "1", NODE_NAME, "0", "1900000000"] + offline, None, approves)]
+
 def cli_vectors():
     cases = []
-    def case(name, args, expect_code, stdin=None, env=None, secrets=()):
+    def case(name, args, expect_code, stdin=None, env=None, secrets=(), has=None):
         # env: variables set for this run (ZBC_KEY, ZBC_API, ZBC_TIMEOUT and ZOOBC_GENESIS_HASH are cleared first).
         # secrets: private keys that must appear nowhere in stdout or stderr (recorded as output_excludes).
+        # has: words the error must hold (recorded as error_has).
         rc, o, e = cli(*args, stdin=stdin, env=env)
         j = json.loads(o) if o.strip().startswith("{") else None
         c = {"case": name, "args": list(args), "stdin": stdin, "exit_code": rc, "error_class": (j or {}).get("error_class"), "success": (j or {}).get("success")}
         if env: c["env"] = dict(env)
+        if has: c["error_has"] = has
         if secrets: c["output_excludes"] = list(secrets)
         cases.append(c)
         assert rc == expect_code, (name, rc, o, e)
         assert not [k for k in secrets if k in o or k in e], (name, "a private key is in the output", o, e)
+        assert not has or has in ((j or {}).get("error") or ""), (name, "the words", has, o)
     case("missing amount", ["send-zbc", SEED_V, A_V], 2)
     case("bad recipient", ["send-zbc", SEED_V, "not-an-address", "1", "--genesis", "v1", "--offline"], 2)
     case("fee not a number", ["send-zbc", SEED_V, A_V, "1", "--fee", "abc"], 2)
@@ -493,11 +622,26 @@ def cli_vectors():
          env=env_key, secrets=[SEED_1, SEED_V])
     case("ZBC_KEY set, sign-message given only a key", ["sign-message", SEED_1, "--genesis", GENESIS], 2, env=env_key, secrets=[SEED_1, SEED_V])
     case("ZBC_KEY set, a 64-hex recipient without '-'", ["send-zbc", PUB_1, "1", "--genesis", "v1", "--offline"], 2, env=env_key, secrets=[SEED_V])
-    case("ZBC_KEY set, '-' and a 64-hex recipient", ["send-zbc", "-", PUB_1, "1", "--genesis", "v1", "--offline"], 0, env=env_key, secrets=[SEED_V])
+    case("ZBC_KEY set, '-' and a 64-hex recipient", ["send-zbc", "-", PUB_1, "1", "--chain", "zbc", "--genesis", "v1", "--offline"], 0, env=env_key, secrets=[SEED_V])
+    case("a 64-hex recipient, the chain not named", ["send-zbc", SEED_V, PUB_1, "1", "--genesis", "v1", "--offline"], 2, secrets=[SEED_V])
     case("ZBC_KEY set, key left out", ["send-zbc", A_V, "1", "--genesis", "v1", "--offline"], 0, env=env_key, secrets=[SEED_V])
     # No output carries a private key: the co-signer keys of a multisig are parameters of kind privkey.
     case("multisig prints no co-signer key", ["multisig", SEED_2, A_V + "," + A_1, "2", "0", SEED_V + "," + SEED_1, A_1, "1000",
-                                              "--timestamp", str(T0), "--genesis", "v1", "--offline"], 0, secrets=[SEED_V, SEED_1, SEED_2])
+                                              "--timestamp", str(T0), "--genesis", GENESIS, "--rule", "multisig_participant_tag=on", "--offline"], 0, secrets=[SEED_V, SEED_1, SEED_2])
+    case("multisig without the chain's genesis hash", ["multisig", SEED_2, A_V + "," + A_1, "2", "0", SEED_V + "," + SEED_1, A_1, "1000",
+                                                       "--timestamp", str(T0), "--genesis", "v1", "--rule", "multisig_participant_tag=on", "--offline"], 2,
+         secrets=[SEED_V, SEED_1, SEED_2])
+    case("a rule not stated as on or off", ["multisig", SEED_2, A_V + "," + A_1, "2", "0", SEED_V + "," + SEED_1, A_1, "1000",
+                                            "--timestamp", str(T0), "--genesis", GENESIS, "--rule", "multisig_participant_tag=maybe", "--offline"], 2,
+         secrets=[SEED_V, SEED_1, SEED_2])
+    case("finance-token without the amount", ["finance-token", SEED_V, "123456789", "--genesis", GENESIS, "--offline"], 2)
+    case("swap-accept without the terms", ["swap-accept", SEED_V, "42", "--genesis", GENESIS, "--offline"], 2)
+    case("store-file, a piece size that is not 1 MiB", ["store-file", SEED_V, "auto", "4096", "2048", "100000000", "11" * 32 + "22" * 32, "--genesis", GENESIS,
+                                                         "--rule", "stored_file_size_bound=on", "--rule", "stored_file_owner_root=on", "--offline"], 2)
+    case("store-file, a size the pieces cannot hold", ["store-file", SEED_V, "auto", "3000000", "1048576", "100000000", "11" * 32 + "22" * 32, "--genesis", GENESIS,
+                                                       "--rule", "stored_file_size_bound=on", "--rule", "stored_file_owner_root=on", "--offline"], 2)
+    case("store-file, a root that is not the pieces'", ["store-file", SEED_V, "33" * 32, "1500000", "1048576", "100000000", "11" * 32 + "22" * 32, "--genesis", GENESIS,
+                                                        "--rule", "stored_file_size_bound=on", "--rule", "stored_file_owner_root=on", "--offline"], 2)
     case("approve-escrow bad approval", ["approve-escrow", SEED_V, "3", "11" * 32, "--genesis", "v1", "--offline"], 2)
     case("approve-escrow short hash", ["approve-escrow", SEED_V, "0", "1111", "--genesis", "v1", "--offline"], 2)
     case("unreachable node", ["send-zbc", SEED_V, A_V, "1", "--api", "http://127.0.0.1:9", "--genesis", "v1", "--timeout", "2"], 3)
@@ -508,13 +652,239 @@ def cli_vectors():
     v2sig = must_json(*cli("sign-message", SEED_1, "hello zoobc", "--genesis", GENESIS), "sign-message for cli cases")["signature"]
     case("verify-message dashed address", ["verify-message", A_1.replace("_", "-"), "hello zoobc", v2sig, "--genesis", GENESIS], 0)
     case("verify-message bare address", ["verify-message", A_1.replace("_", "").lower(), "hello zoobc", v2sig, "--genesis", GENESIS], 0)
-    # A v1 signature still verifies without a genesis until the sunset (2026-12-01); drop this case after that date.
-    case("verify-message legacy v1 (until 2026-12-01)", ["verify-message", A_1, "hello zoobc", V_SIG_1], 0)
     case("send-zbc bare recipient", ["send-zbc", SEED_V, A_V.replace("_", ""), "1", "--genesis", "v1", "--offline"], 0)
+    case("the fee given twice", ["send-zbc", SEED_V, A_V, "1", "777", "--fee", "5000000", "--genesis", "v1", "--offline"], 2)
+    case("the node's URL given twice", ["send-zbc", SEED_V, A_V, "1", "777", "http://127.0.0.1:9", "--api", "http://127.0.0.1:9", "--genesis", "v1", "--offline"], 2)
+    case("one argument too many", ["send-zbc", SEED_V, A_V, "1", "777", "http://127.0.0.1:9", "more", "--genesis", "v1", "--offline"], 2)
+    case("a rule stated twice", ["send-zbc", SEED_V, A_V, "1", "--rule", "a_rule=on", "--rule", "a_rule=on", "--genesis", "v1", "--offline"], 2)
+    # No number is negative (cli-contract.md 1): the fee, an amount, a count, a time; an id may be, it is 8 bytes of a hash read with a sign.
+    off, js = ["--genesis", GENESIS, "--offline"], {"sender_privkey": SEED_V, "recipient": A_V, "amount": "5"}
+    held = ["--escrow-approver", A_1, "--escrow-timeout", "1800000000"]
+    case("a negative --fee", ["send-zbc", SEED_V, A_V, "5", "--fee", "-1"] + off, 2, has="--fee must not be negative, got: -1")
+    case("a negative amount", ["mint-token", SEED_V, "7", "-1"] + off, 2, has="amount must not be negative, got: -1")
+    case("a negative amount to pay", ["send-zbc", SEED_V, A_V, "-5"] + off, 2, has="amount must not be negative, got: -5")
+    case("a negative positional fee", ["send-zbc", SEED_V, A_V, "5", "-3"] + off, 2, has="Fee must be a whole number of atomic units, got \"-3\"")
+    case("a negative count of 32 bits", ["scheduled-transfer", SEED_V, A_V, "0", "100000000", "86400", "-3"] + off, 2, has="remaining_fires must not be negative, got: -3")
+    case("a negative id is an id", ["mint-token", SEED_V, "-7", "1"] + off, 0)
+    # The minus is what is refused, not a value below 0: -0 is no amount, and it is an id like any other.
+    case("a negative zero amount", ["send-zbc", SEED_V, A_V, "-0"] + off, 2, has="amount must not be negative, got: -0")
+    case("a negative zero amount of a token", ["mint-token", SEED_V, "7", "-0"] + off, 2, has="amount must not be negative, got: -0")
+    case("a negative zero count of 32 bits", ["scheduled-transfer", SEED_V, A_V, "0", "100000000", "86400", "-0"] + off, 2, has="remaining_fires must not be negative, got: -0")
+    case("a negative zero is an id", ["mint-token", SEED_V, "-0", "1"] + off, 0)
+    case("json-input, a negative zero amount as a text", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "amount": "-0"}), has="amount must not be negative, got: -0")
+    case("a negative --escrow-commission", ["send-zbc", SEED_V, A_V, "5", "--escrow-commission", "-1"] + held + off, 2, has="--escrow-commission must not be negative, got: -1")
+    case("a negative --escrow-timeout", ["send-zbc", SEED_V, A_V, "5", "--escrow-approver", A_1, "--escrow-timeout", "-1"] + off, 2, has="must not be negative, got: -1")
+    case("a negative --timestamp", ["send-zbc", SEED_V, A_V, "5", "--timestamp", "-1"] + off, 2, has="must not be negative, got: -1")
+    case("json-input, a negative fee", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "fee": -1}), has="fee must not be negative, got: -1")
+    case("json-input, a negative fee as a text", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "fee": "-1"}), has="fee must not be negative, got: -1")
+    case("json-input, a negative amount", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "amount": -1}), has="amount must not be negative, got: -1")
+    case("json-input, a negative amount as a text", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "amount": "-1"}), has="amount must not be negative, got: -1")
+    case("json-input, a negative timestamp", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "timestamp": -1}), has="timestamp must not be negative, got: -1")
+    case("json-input, a negative escrow commission", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "escrow": {"approver": A_1, "timeout": 1800000000, "commission": -1}}),
+         has="escrow.commission must not be negative, got: -1")
+    # A whole number in --json-input is a JSON integer or a text of digits; anything else is a usage error that names the field (never an internal error).
+    def held_with(**kw): return json.dumps({**js, "escrow": {"approver": A_1, "timeout": 1800000000, **kw}})
+    for name, field, value in (("a word", "timeout", "abc"), ("a fraction", "timeout", 1.5), ("true", "timeout", True), ("null", "timeout", None), ("a list", "timeout", [1800000000]),
+                               ("a fraction", "commission", 0.5), ("an exponent", "commission", "1e3"), ("a word", "commission", "x")):
+        case("json-input, the escrow's %s is %s" % (field, name), ["send-zbc", "--json-input"] + off, 2, stdin=held_with(**{field: value}), has="escrow.%s must be a whole number" % field)
+    case("json-input, the escrow's approver is a number", ["send-zbc", "--json-input"] + off, 2, stdin=held_with(approver=5))
+    case("json-input, the escrow's instruction is a number", ["send-zbc", "--json-input"] + off, 2, stdin=held_with(instruction=5))
+    case("json-input, the escrow's numbers as texts", ["send-zbc", "--json-input"] + off, 0, stdin=held_with(timeout="1800000000", commission="7"))
+    case("json-input, a fee with a fraction", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "fee": 1.5}), has="fee must be a whole number")
+    case("json-input, a fee that is true", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "fee": True}), has="fee must be a whole number")
+    case("json-input, an amount with a fraction", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "amount": 1.5}), has="amount must be a whole number")
+    # The digits of a number are 0 to 9, and a line end is no part of it: a pattern's \\d takes the digits of every script, and its $ stands
+    # before a last line end too (cli-contract.md 7).
+    case("a number in the digits of another script, as an amount", ["send-zbc", SEED_V, A_V, "\u0661\u0662"] + off, 2, has="amount must be a whole number")
+    case("a number in full-width digits, as --fee", ["send-zbc", SEED_V, A_V, "5", "--fee", "\uff11\uff12"] + off, 2, has="--fee must be a whole number")
+    case("a number with a line end after it, as an amount", ["send-zbc", SEED_V, A_V, "7\n"] + off, 2, has="amount must be a whole number")
+    case("a number with a line end after it, as the positional fee", ["send-zbc", SEED_V, A_V, "5", "7\n"] + off, 2, has="Fee must be a whole number of atomic units")
+    case("json-input, a fee in the digits of another script", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "fee": "\u0661\u0662"}), has="fee must be a whole number")
+    case("json-input, an amount with a line end after it", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "amount": "7\n"}), has="amount must be a whole number")
+    # No error repeats a typed value that may be a key: one that holds 48 or more hex characters in a row, or a whole value of 60 to 130
+    # characters that is hex but for one or two of them (a key with a slip). It may be a key given one place too far, and whoever runs the
+    # tool as a child process logs its error (cli-contract.md 4). Typed = the command line, the text of --json-input and the values of the
+    # environment the tool reads. The C++ tools write in its place: <64 hex characters, not repeated: they may be a key>. A port may say
+    # less; it never says the value.
+    case("a key typed in the place of the fee is not repeated", ["send-zbc", SEED_V, A_V, "1", "--fee", SEED_1, "--genesis", "v1", "--offline"], 2, secrets=[SEED_1])
+    case("a key typed in the place of the fee is not repeated, --verbose", ["send-zbc", SEED_V, A_V, "1", "--fee", SEED_1, "--genesis", "v1", "--offline", "--verbose"], 2, secrets=[SEED_1])
+    case("a key typed in the place of an amount is not repeated", ["mint-token", SEED_V, "7", SEED_1, "--genesis", "v1", "--offline"], 2, secrets=[SEED_1])
+    case("a key typed in the place of the recipient, in capitals with 0x, is not repeated", ["send-zbc", SEED_V, "0x" + SEED_1.upper(), "1", "--genesis", "v1", "--offline"], 2,
+         secrets=[SEED_1, SEED_1.upper()])
+    case("a key typed in the place of the timestamp is not repeated", ["send-zbc", SEED_V, A_V, "1", "--timestamp", SEED_1, "--genesis", "v1", "--offline"], 2, secrets=[SEED_1])
+    case("two keys in one argument are not repeated", ["send-zbc", SEED_V, A_V, SEED_1 + SEED_2, "--genesis", "v1", "--offline"], 2, secrets=[SEED_1, SEED_2])
+    case("json-input, a key in the place of the fee is not repeated", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "fee": SEED_1}), secrets=[SEED_1])
+    case("json-input, a key in the place of the amount is not repeated", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "amount": SEED_1}), secrets=[SEED_1])
+    case("a key typed as the command is not repeated", [SEED_1], 2, secrets=[SEED_1])
+    h48, slip = "3a7c" * 12, SEED_1[:31] + "O" + SEED_1[32:]   # a key with 'O' for a digit in its middle: no 48 hex characters in a row
+    case("48 hex characters in the place of the fee are not repeated", ["send-zbc", SEED_V, A_V, "1", "--fee", h48, "--genesis", "v1", "--offline"], 2, secrets=[h48])
+    case("48 hex characters in the place of an amount are not repeated", ["send-zbc", SEED_V, A_V, h48, "--genesis", "v1", "--offline"], 2, secrets=[h48])
+    case("47 hex characters in the place of an amount are shown", ["send-zbc", SEED_V, A_V, h48[:47], "--genesis", "v1", "--offline"], 2, has=h48[:47])
+    case("json-input, 48 hex characters in the place of the amount are not repeated", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "amount": h48}), secrets=[h48])
+    case("a key with one wrong character in the place of the fee is not repeated", ["send-zbc", SEED_V, A_V, "1", "--fee", slip, "--genesis", "v1", "--offline"], 2, secrets=[slip])
+    case("a key with one wrong character in the place of an amount is not repeated", ["mint-token", SEED_V, "7", slip, "--genesis", "v1", "--offline"], 2, secrets=[slip])
+    case("a key with two wrong characters in the place of an amount is not repeated", ["mint-token", SEED_V, "7", slip[:50] + "l" + slip[51:], "--genesis", "v1", "--offline"], 2,
+         secrets=[slip[:50] + "l" + slip[51:]])
+    case("a key with one wrong character and 0x in the place of an amount is not repeated", ["mint-token", SEED_V, "7", "0x" + slip, "--genesis", "v1", "--offline"], 2, secrets=[slip])
+    case("json-input, a key with one wrong character in the place of the amount is not repeated", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "amount": slip}), secrets=[slip])
+    case("a key with one wrong character typed as the command is not repeated", [slip], 2, secrets=[slip])
+    case("60 characters, one of them no hex, in the place of an amount are not repeated", ["mint-token", SEED_V, "7", slip[:60], "--genesis", "v1", "--offline"], 2, secrets=[slip[:60]])
+    case("59 characters, one of them no hex, in the place of an amount are shown", ["mint-token", SEED_V, "7", slip[:59], "--genesis", "v1", "--offline"], 2, has=slip[:59])
+    # the ends of the second limit: three characters that are no hex are shown; 130 bytes are hidden and 131 shown (no 48 hex in a row in
+    # either); the argument without its dashes is a whole value too
+    three = slip[:10] + "l" + slip[11:50] + "I" + slip[51:60]
+    case("60 characters, three of them no hex, in the place of an amount are shown", ["mint-token", SEED_V, "7", three, "--genesis", "v1", "--offline"], 2, has=three)
+    long = ("3a7c" * 33)[:43] + "O" + ("3a7c" * 33)[44:87] + "l" + ("3a7c" * 33)[88:131]
+    case("130 characters, two of them no hex, in the place of an amount are not repeated", ["mint-token", SEED_V, "7", long[:130], "--genesis", "v1", "--offline"], 2, secrets=[long[:130]])
+    case("131 characters, two of them no hex, in the place of an amount are shown", ["mint-token", SEED_V, "7", long, "--genesis", "v1", "--offline"], 2, has=long)
+    case("a key with one wrong character typed as an option, after two dashes, is not repeated", ["send-zbc", SEED_V, A_V, "1", "--" + slip, "--genesis", "v1", "--offline"], 2, secrets=[slip])
+    # The node's URL (cli-contract.md 2): http or https, a host, a port from 1 to 65535, a path without '?', '#', a space; anything else is a
+    # usage error before anything is asked. A text without a scheme is a host, asked over http. A host that is nothing but 48 or more hex
+    # characters (with or without a scheme, 0x, a port, a path) names no machine: it is a key in the wrong place, refused before it is
+    # looked up, with --offline and from ZBC_API too, and never repeated. With --offline nothing else of the URL is looked at.
+    on = ["send-zbc", SEED_V, A_V, "1", "--fee", "1000", "--genesis", GENESIS]
+    case("--api with another scheme", on + ["--api", "ftp://127.0.0.1:9"], 2, has="is neither http:// nor https://")
+    case("--api that names a file", on + ["--api", "file:///var/lib/node"], 2, has="is neither http:// nor https://")
+    case("--api that names no host", on + ["--api", "http://"], 2, has="names no host")
+    case("--api that is empty", on + ["--api", ""], 2, has="names no host")
+    case("--api with a port that is no number", on + ["--api", "http://127.0.0.1:port"], 2, has="has a port that is not a number from 1 to 65535")
+    case("--api with a port above 65535", on + ["--api", "http://127.0.0.1:65536"], 2, has="has a port that is not a number from 1 to 65535")
+    case("--api with a space in its path", on + ["--api", "http://127.0.0.1:9/a b"], 2, has="its path holds")
+    case("--api with a name and a password before the host", on + ["--api", "http://user:word@127.0.0.1:9"], 2, has="its host part holds")
+    case("--api with a query", on + ["--api", "http://127.0.0.1:9/?x=1"], 2, has="its path holds")
+    case("--api with an IPv6 address that is not closed", on + ["--api", "http://[::1"], 2, has="does not close it")
+    case("the positional URL with another scheme", ["send-zbc", SEED_V, A_V, "1", "1000", "ftp://127.0.0.1:9", "--genesis", GENESIS], 2, has="is neither http:// nor https://")
+    case("--api that is no address, --offline: it is not looked at", on + ["--api", "ftp://127.0.0.1:9", "--offline"], 0)
+    no_machine = "is nothing but %d hex characters, which names no machine"
+    case("a key typed after --api names no machine: refused, and not repeated", on + ["--api", SEED_1], 2, secrets=[SEED_1], has=no_machine % 64)
+    case("a key typed after --api, no chain given: refused, and not repeated", ["send-zbc", SEED_V, A_V, "1", "--fee", "1000", "--api", SEED_1], 2, secrets=[SEED_1], has=no_machine % 64)
+    case("a key typed after --api, --offline: refused all the same", on + ["--api", SEED_1, "--offline"], 2, secrets=[SEED_1], has=no_machine % 64)
+    case("a key typed after --api with a scheme, a port and a path", on + ["--api", "http://" + SEED_1 + ":8080/api"], 2, secrets=[SEED_1], has=no_machine % 64)
+    case("a key typed after --api in capitals with https and 0x", on + ["--api", "https://0x" + SEED_1.upper()], 2, secrets=[SEED_1, SEED_1.upper()], has=no_machine % 66)
+    case("a key typed as the positional URL", ["send-zbc", SEED_V, A_V, "1", "1000", SEED_1, "--genesis", GENESIS], 2, secrets=[SEED_1], has=no_machine % 64)
+    case("48 hex characters after --api, --offline: refused", on + ["--api", h48, "--offline"], 2, secrets=[h48], has=no_machine % 48)
+    case("47 hex characters after --api, --offline: a host like another, not looked at", on + ["--api", h48[:47], "--offline"], 0)
+    case("ZBC_API holds a key: refused, and not repeated", on, 2, env={"ZBC_API": SEED_1}, secrets=[SEED_1], has=no_machine % 64)
+    case("ZBC_API holds a key, --offline: refused all the same", on + ["--offline"], 2, env={"ZBC_API": SEED_1}, secrets=[SEED_1], has=no_machine % 64)
+    case("ZBC_API holds a key, --api names a node, --offline: what is typed wins", on + ["--api", "http://127.0.0.1:9", "--offline"], 0, env={"ZBC_API": SEED_1}, secrets=[SEED_1])
+    # the environment's values the tool reads count as typed: a refusal that quotes one does not repeat what may be a key
+    case("ZBC_API with another scheme and a key in it: the key is not repeated", on, 2, env={"ZBC_API": "ftp://" + SEED_1}, secrets=[SEED_1], has="is neither http:// nor https://")
+    # The place of the hex test in the rule: after the scheme's and the characters' (a URL one of those refuses is refused in their words,
+    # the key in it not repeated), before the port's. With --offline it is the only test, and only of a URL that passes those before it: a
+    # URL they would refuse is not looked at, a key in it or not, and the transaction is signed.
+    case("a key typed after --api with a port above 65535: the hex is seen before the port", on + ["--api", SEED_1 + ":99999"], 2, secrets=[SEED_1], has=no_machine % 64)
+    case("a key typed after --api with a port above 65535, --offline: refused all the same", on + ["--api", SEED_1 + ":99999", "--offline"], 2, secrets=[SEED_1], has=no_machine % 64)
+    case("a key typed after --api with a space in its path: the path is refused first, and the key is not repeated", on + ["--api", SEED_1 + "/a b"], 2, secrets=[SEED_1], has="its path holds")
+    case("a key typed after --api with a name before it: the host part is refused first, and the key is not repeated", on + ["--api", "u@" + SEED_1], 2, secrets=[SEED_1], has="its host part holds")
+    case("a key typed after --api with another scheme, --offline: not looked at, and signed", on + ["--api", "ftp://" + SEED_1, "--offline"], 0, secrets=[SEED_1])
+    case("a key typed after --api with a space in its path, --offline: not looked at, and signed", on + ["--api", SEED_1 + "/a b", "--offline"], 0, secrets=[SEED_1])
+    case("a key typed after --api with a name before it, --offline: not looked at, and signed", on + ["--api", "u@" + SEED_1, "--offline"], 0, secrets=[SEED_1])
+    case("ZBC_API with another scheme and a key in it, --offline: not looked at, and signed", on + ["--offline"], 0, env={"ZBC_API": "ftp://" + SEED_1}, secrets=[SEED_1])
+    # --timeout: at most a day. ZBC_TIMEOUT is its default when it is digits only and from 1 to 86400; any other value is not used, and is no
+    # usage error. These runs ask no node, so they hold "no error" only. That it IS used, that a typed --timeout wins and that a value
+    # with a sign is NOT used (the wait is the default's 20 seconds): "the time-out, ..." in commands.json
+    for value in ("abc", "12abc", "0", "86401", "-5", " 5", "+5", ""):
+        case("ZBC_TIMEOUT=%r is not used, and is no error" % value, ["send-zbc", SEED_V, A_V, "1"] + off, 0, env={"ZBC_TIMEOUT": value})
+    case("ZBC_TIMEOUT that is no number, and a --timeout that is none: the option is refused", ["send-zbc", SEED_V, A_V, "1", "--timeout", "abc"] + off, 2, env={"ZBC_TIMEOUT": "abc"})
+    case("--timeout of a day", ["send-zbc", SEED_V, A_V, "1", "--timeout", "86400"] + off, 0)
+    case("--timeout of more than a day", ["send-zbc", SEED_V, A_V, "1", "--timeout", "86401"] + off, 2, has="is out of range (at most 86400)")
+    case("--timeout that fits no 64 bits", ["send-zbc", SEED_V, A_V, "1", "--timeout", "18446744073709551616"] + off, 2, has="is out of range (at most 86400)")
+    case("json-input, a timeout of more than a day", ["send-zbc", "--json-input"] + off, 2, stdin=json.dumps({**js, "timeout_seconds": 86401}))
+    case("json-input, a timeout of a day", ["send-zbc", "--json-input"] + off, 0, stdin=json.dumps({**js, "timeout_seconds": 86400}))
     case("unknown command", ["no-such-command"], 2)
     case("no arguments", [], 2)
+    for name, args, stdin, words in node_account_cases(): case(name, args, 2, stdin=stdin, secrets=[SEED_V], has=words)
+    new = "33" * 32
+    for name, args, stdin in new_key_cases():
+        case(name, args, 2, stdin=stdin, env={"ZBC_NEW_NODE_KEY": "ed25519:" + new}, secrets=[SEED_V, new],
+             has="ZBC_NEW_NODE_KEY is set, but the command names no new key: give @env to change the node's key, or unset the variable to change the stake only")
     return {"description": "Exit codes and error_class for command-line mistakes (cli-contract.md 5), as zbc-cli behaves. "
+                           "`error_has`: words the error holds. "
                            "A port's zbc-cli must produce the same exit code and error_class for the same arguments.", "vectors": cases}
+
+# ---------------------------------------------------------------- commands.md ---------------
+def commands_vectors():
+    """Every case of command_cases.py as the C++ zbc-cli answers it, against the stand-in node."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import command_cases, standin_node
+    node, out = standin_node.StandIn(), []
+    for c in command_cases.cases():
+        rc, o, e, left = standin_node.run_case(node, [str(BIN / "zbc-cli")], c)
+        j = json.loads(o)
+        want = {"exit_code": rc, "error_class": j.get("error_class")}
+        if c.get("has"):
+            assert rc != 0 and c["has"] in j["error"], (c["case"], c["has"], j)
+            want["error_has"] = c["has"]
+        elif rc != 0 and c["words"] and "error" in j: want["error"] = j["error"]
+        assert c.get("stderr_has", "") in e, (c["case"], c["stderr_has"], e)
+        assert "stderr_lacks" not in c or c["stderr_lacks"] not in e, (c["case"], c["stderr_lacks"], e)
+        assert not [t for t in c.get("output_excludes", []) if t.lower() in (o + e).lower()], (c["case"], "the output repeats what it must not")
+        made = [r for r in node.requests if any(r.split(" ", 1)[1].startswith(route) for route in c.get("not_asked", []))]
+        assert not made, (c["case"], "the tools made a request the case says is never made", made)
+        want["output"] = {k: j.get(k) for k in c["keep"]}
+        if c.get("states"): want["statuses"] = [t["status"] for t in j["transactions"]]
+        if c.get("random"): want["posted_count"] = len(node.posted)
+        else: want["posted"] = node.posted
+        want["deleted"] = node.deleted
+        assert not left, (c["case"], sorted(left))
+        assert "seconds_at_most" not in c or node.seconds <= c["seconds_at_most"], (c["case"], "took %.1f seconds" % node.seconds)
+        assert "seconds_at_least" not in c or node.seconds >= c["seconds_at_least"], (c["case"], "took %.1f seconds" % node.seconds)
+        out.append({k: v for k, v in c.items() if k not in ("keep", "words", "has", "random", "states")} | {"expected": want})
+    names = [c["case"] for c in out]
+    first, second = (next(c["expected"]["output"] for c in out if c["case"].startswith("multisig, " + name)) for name in ("the inner fee left empty: the node's price, when it is higher", "a second signer"))
+    assert all(first[k] == second[k] and first[k] for k in ("inner_tx_hash", "inner_fee", "inner_timestamp", "participant_digest")), (first, second)
+    if len(set(names)) != len(names): sys.exit("command_cases.py: a name is used twice: " + ", ".join(sorted({n for n in names if names.count(n) > 1})))
+    node.close()
+    return {"description": "Runs of zbc-cli (commands.md), as the C++ zbc-cli of 0.7.2 answered them against a stand-in node. `args`: the command line, where "
+                           "{file:<name>} is the path of a file of `files` and {dir} an empty folder; when the case has a `node` (its answers by method and route, [HTTP status, JSON]; 301 to 308 with a route as a text: a redirect, its `Location` that route of the stand-in node; "
+                           "{\"not_json\": <text>} in the place of the JSON: a body that is that text and no JSON; HTTP status 0: the request is taken and never answered; "
+                           "any other route answers 404) --api is added. `post`: the answer to each submission, [HTTP status, error text], the last repeated (200 to 299 without a text: accepted, the answer names the transaction; 200 to 299 with a text: an answer that names no transaction; 301 to 308 with a route: a redirect, its `Location` that route of the stand-in node); none = "
+                           "accepted. `stdin`, `env`: what the run is given. `stderr_has`, `stderr_lacks`: words that stand on standard error, or must not. `output_excludes`: texts that stand nowhere on standard output or standard error, in any letter case. `seconds_at_most`, `seconds_at_least`: how long the run may take, and must. `not_asked`: routes of which no request may arrive, whatever its method (a route and whatever follows it). `seconds_at_most`: the run ends within so many seconds. `expected`: exit_code, error_class, `error` (the words of the refusal; left out where a "
+                           "port may use its own), `error_has` (words the refusal holds; what follows them is the port's own), `output` (fields of the answer; null = the answer has no such field), `posted` (every payload submitted; only "
+                           "`posted_count` where a sealed message makes it random), `deleted` (every DELETE), `statuses` (the `status` of each row of `transactions`). A port runs them with scripts/check-commands-cli.py.",
+            "genesis": GENESIS, "seeds": {"sender": SEED_V, "one": SEED_1, "two": SEED_2}, "vectors": out}
+
+# ---------------------------------------------------------------- typed node keys -----------
+def node_key_vectors_check():
+    """Run the tools on every transaction of node-keys.json (made by make-node-key-vectors.py, which does not use them) and on its
+    one ML-DSA-44 proof: both must give the same bytes. Returns the number compared."""
+    d = json.loads((ROOT / "spec" / "vectors" / "node-keys.json").read_text())
+    specs = {f.stem: json.loads(f.read_text()) for f in (ROOT / "spec" / "transactions").glob("*.json") if f.name != "index.json"}
+    rc, listing, _ = cli("list"); assert rc == 0
+    cli_commands = {line.split()[0] for line in listing.splitlines() if line.startswith("  ") and line.strip()}
+    n = 0
+    if True:
+        for t in d["transactions"]:
+            spec, env = specs[t["command"]], {}
+            argv = [str(BIN / "zbc-cli"), t["command"]] if t["command"] in cli_commands else [str(BIN / spec["binary"])]
+            def secret(text, *variables):   # a node's key is never on the tools' command line: the environment holds it
+                if not text.startswith("ed25519:"): return text
+                env.update({v: text for v in variables}); return "@env"
+            argv.append(secret(t["key"], "ZBC_KEY", "ZBC_NODE_KEY"))
+            for p in spec["params"][1:]:
+                v = t["params"].get(p["name"], "")
+                if p["name"] == "new_node_privkey" and not v: continue
+                argv.append(secret(v, "ZBC_NEW_NODE_KEY" if p["name"] == "new_node_privkey" else "ZBC_NODE_KEY"))
+            argv += ["--fee", str(t["fee"]), "--timestamp", str(t["timestamp"]), "--genesis", t["genesis"], "--offline"]
+            block = ["--block-height", str(REF_BLOCK["height"]), "--block-hash", REF_BLOCK["block_hash"]]
+            if t["command"] == "claim-node":   # offline the block and the registered owner are stated, as the stand-in registry has them
+                owner = next(x["account_address"] for x in t["node_registry"]["nodes"] if x["node_public_key"] == t["expected"]["body"][:64])
+                address = next(k["address"] for k in committed("keys.json")["seeds"] if "00000000" + k["public_key"] == owner)
+                argv += ([] if "ZBCNODE1:" in t["params"]["node_privkey"] else block) + ["--node-owner", address]
+            elif t["command"] in ("register-node", "update-node") and "ZBCNODE1:" not in (t["params"].get("new_node_privkey") or t["params"]["node_privkey"]):
+                argv += block   # the tools make the proof here; a proof line names its own block
+            j = must_json(*run(argv, env_set=env), "node-keys.json " + t["name"])
+            got = {"body": j["payload"]["transaction_body_bytes"], "transaction_hash": j["transaction_hash"], "payload": j["payload"]}
+            want = {k: t["expected"][k] for k in got}
+            if got != want: sys.exit("node-keys.json %s: the C++ tools print another transaction" % t["name"])
+            n += 1
+    # the proof lines: the tools check both key types, so only the ML-DSA-44 signature the ports cannot check has another end there
+    for c in d["proof_checks"]:
+        if c["account"] != "00000000" + committed("keys.json")["seeds"][0]["public_key"] or c["tip_height"] is not None: continue
+        rc, o, e = cli("register-node", SEED_V, c["line"], "1", "--genesis", GENESIS, "--timestamp", str(T0), "--offline")
+        want = 10 if c["exit_code"] == 0 and "altered" in c["case"] else c["exit_code"]
+        if rc != want: sys.exit("node-keys.json proof_checks %s: the C++ tools exit %d, not %d" % (c["case"], rc, want))
+    return n
 
 def main():
     global BIN
@@ -527,20 +897,36 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     core, every = transactions_vectors()
     files = {"keys.json": keys_vectors(), "addresses.json": addresses_vectors(), "messages.json": messages_vectors(),
-             "transactions.json": core, "transactions-all.json": every, "cli.json": cli_vectors(), "encryption.json": encryption_vectors()}
+             "transactions.json": core, "transactions-all.json": every, "cli.json": cli_vectors(), "commands.json": commands_vectors(), "encryption.json": encryption_vectors()}
     for name, data in files.items():
         data = {"license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci", **data}
         (out / name).write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n")
+    # No recorded error holds what may be a key: 48 or more hex characters in a row (cli-contract.md 4).
+    for name in ("cli.json", "commands.json"):
+        for v in files[name]["vectors"]:
+            for text in (v.get("error_has"), v.get("expected", {}).get("error"), v.get("expected", {}).get("error_has")):
+                if re.search(r"[0-9a-fA-F]{48}", text or ""): sys.exit("%s, %s: a recorded error holds 48 hex characters in a row" % (name, v["case"]))
+    typed = node_key_vectors_check()
+    if sorted(kept) != sorted((f, n) for f in KEPT for n in KEPT[f]): sys.exit("the list of what is kept names entries this run did not keep, or one twice")
     if a.check:
         def stable(path):   # encryption.json: the tool-made samples carry a random ephemeral key and differ on every run
             d = json.loads(path.read_text()); d.pop("samples", None); return json.dumps(d, sort_keys=True)
         bad = [n for n in files if stable(out / n) != stable(pathlib.Path(a.out) / n)]
         shutil.rmtree(out)
         if bad: sys.exit("vectors differ from the C++ tools' output: " + ", ".join(bad))
-        print("vectors match the C++ tools' output (%d files)" % len(files))
+        print("vectors match the C++ tools' output (%d files), and so do the %d transactions of node-keys.json" % (len(files), typed))
     else:
         for name, data in files.items():
             n = len(data.get("vectors", data.get("seeds", data.get("sealed", [])))); print("%-22s %d vectors" % (name, n))
+        print("node-keys.json         %d transactions: the C++ tools print the same" % typed)
+    print("KEPT as committed, not printed by the 0.7.2 tools: %d" % len(kept))
+    for file in KEPT:
+        names = [n for f, n in kept if f == file]
+        print("  %s: %d" % (file, len(names)))
+        for why in dict.fromkeys(KEPT[file].values()):
+            print("    %s:" % why)
+            for name in names:
+                if KEPT[file][name] == why: print("      " + name)
 
 if __name__ == "__main__":
     main()

@@ -30,7 +30,8 @@
       "name": "amount",
       "kind": "int64",
       "required": true,
-      "help": "amount (atomic)"
+      "help": "amount (atomic)",
+      "min": 0
     }
   ],
   "body": [
@@ -49,5 +50,6 @@
     "token_id": "123456789",
     "amount": "1000"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
 }

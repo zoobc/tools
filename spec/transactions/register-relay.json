@@ -1,0 +1,108 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "RegisterRelay",
+  "type": 48,
+  "command": "register-relay",
+  "binary": "zbc-relay-register",
+  "description": "Announce a relay a gateway runs.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "message",
+    "encrypt"
+  ],
+  "needs_node": false,
+  "custom": "key_proof",
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "relay_key",
+      "kind": "key",
+      "required": true,
+      "help": "the relay's ZBR_ address or 64 hex"
+    },
+    {
+      "name": "gateway_key",
+      "kind": "key",
+      "required": true,
+      "help": "the ZBG_ address or 64 hex of the gateway it serves"
+    },
+    {
+      "name": "domain",
+      "kind": "string",
+      "required": true,
+      "help": "public domain, 1-256 bytes",
+      "min_bytes": 1,
+      "max_bytes": 256
+    },
+    {
+      "name": "url",
+      "kind": "string",
+      "required": true,
+      "help": "base URL",
+      "min_bytes": 1
+    },
+    {
+      "name": "relay_privkey",
+      "kind": "privkey",
+      "required": false,
+      "help": "the relay key's own private key (64 hex), which signs the registration",
+      "env": "ZBC_REGISTERED_KEY"
+    },
+    {
+      "name": "key_proof",
+      "kind": "hexbytes",
+      "required": false,
+      "help": "instead of relay_privkey: the 64-byte proof the relay key made for this registration, 128 hex"
+    }
+  ],
+  "body": [
+    {
+      "name": "relay_key",
+      "encoding": "key32",
+      "from": "relay_key"
+    },
+    {
+      "name": "gateway_key",
+      "encoding": "key32",
+      "from": "gateway_key"
+    },
+    {
+      "name": "domain",
+      "encoding": "str32",
+      "from": "domain"
+    },
+    {
+      "name": "url",
+      "encoding": "str32",
+      "from": "url"
+    },
+    {
+      "name": "key_proof",
+      "encoding": "custom",
+      "from": "key_proof",
+      "computed": "64 bytes: Ed25519(the relay key's seed, 'ZBC-REGISTER-RELAY' ‖ the chain's genesis hash (32) ‖ the sender's 36-byte account ‖ the body before it), or the key_proof given; rule registry_key_proof_of_possession"
+    }
+  ],
+  "example": {
+    "relay_key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+    "gateway_key": "2222222222222222222222222222222222222222222222222222222222222222",
+    "domain": "relay.example.org",
+    "url": "https://relay.example.org",
+    "relay_privkey": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "notes": [
+    "Named relay-register until the ports followed the 0.7.2 tools; the single program is still zbc-relay-register, which names its first field owner_privkey.",
+    "Exactly one of the registered key's private key and key_proof is given; a registration without the proof is refused by the chain (rule registry_key_proof_of_possession), and here before signing.",
+    "The proof binds the chain: --genesis v1 is a usage error.",
+    "A private key that is not the registered key's is a usage error; a key_proof the registered key did not make for this sender, chain, key, domain and url is exit 10 (verify_failed). Nothing is signed in either case."
+  ],
+  "rules": [
+    "registry_key_proof_of_possession"
+  ]
+}

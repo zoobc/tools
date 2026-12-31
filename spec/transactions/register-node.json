@@ -24,13 +24,15 @@
       "name": "node_privkey",
       "kind": "privkey",
       "required": true,
-      "help": "the node's private key; its public key goes in the body"
+      "help": "the node: its private key (64 hex; ed25519:<64 hex> on a chain with typed node keys), or the proof line ZBCNODE1:... its installer wrote (typed node keys; nothing secret)",
+      "env": "ZBC_NODE_KEY"
     },
     {
       "name": "locked_balance",
       "kind": "int64",
       "required": true,
-      "help": "stake to lock (atomic)"
+      "help": "stake to lock (atomic)",
+      "min": 0
     }
   ],
   "body": [
@@ -54,7 +56,7 @@
       "name": "proof_of_ownership",
       "encoding": "custom",
       "from": "proof_of_ownership",
-      "computed": "136 bytes: owner address (36) ‖ latest block hash (32) ‖ latest block height u32le ‖ Ed25519(owner seed, those 72 bytes); block from GET /api/v1/blocks/latest"
+      "computed": "136 bytes: owner address (36) ‖ latest block hash (32) ‖ latest block height u32le ‖ Ed25519(node seed, those 72 bytes); block from GET /api/v1/blocks/latest"
     }
   ],
   "example": {
@@ -62,6 +64,8 @@
     "locked_balance": "100000000000"
   },
   "notes": [
-    "zbc-node-register takes (node_privkey, owner_privkey, locked_balance): node key first, then the owner key that signs."
-  ]
+    "zbc-node-register takes (node_privkey, owner_privkey, locked_balance): node key first, then the owner key that signs.",
+    "On a chain with typed node keys the body differs: ../node-keys.md 4."
+  ],
+  "rules": []
 }

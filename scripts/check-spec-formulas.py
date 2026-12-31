@@ -48,7 +48,10 @@ try:
         return ed25519.Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed)).sign(digest).hex()
     check("signing.md 1: public key = Ed25519 public key of the seed", all(pub(s["seed"]) == s["public_key"] for s in keys["seeds"]))
     check("signing.md 5: message signature = Ed25519(seed, digest)", all(sign(m["seed"], bytes.fromhex(m["digest"])) == m["signature"] for m in msgs["vectors"]))
-    check("signing.md 4: transaction signature = Ed25519(seed, digest)", all(sign(v["key"], bytes.fromhex(v["expected"]["digest"])) == v["expected"]["signature"] for v in txs + alls))
+    accounts, nodes = [v for v in txs + alls if ":" not in v["key"]], [v for v in txs + alls if v["key"].startswith("ed25519:")]
+    check("signing.md 4: transaction signature = Ed25519(seed, digest)", all(sign(v["key"], bytes.fromhex(v["expected"]["digest"])) == v["expected"]["signature"] for v in accounts))
+    check("node-keys.md 5: a node's account signs 01 || Ed25519(seed, 'ZBC-DUTY-V1' || 00 || digest)",
+          bool(nodes) and all("01" + sign(v["key"][8:], b"ZBC-DUTY-V1\x00" + bytes.fromhex(v["expected"]["digest"])) == v["expected"]["signature"] for v in nodes))
 except ImportError:
     print("skip  Ed25519 checks: pip install cryptography to run them")
 

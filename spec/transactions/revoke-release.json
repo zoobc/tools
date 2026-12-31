@@ -24,7 +24,9 @@
       "name": "version",
       "kind": "string",
       "required": true,
-      "help": "version to revoke"
+      "help": "version to revoke",
+      "min_bytes": 1,
+      "max_bytes": 256
     }
   ],
   "body": [
@@ -37,5 +39,6 @@
   "example": {
     "version": "0.4.2"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
 }

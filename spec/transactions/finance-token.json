@@ -25,6 +25,13 @@
       "kind": "int64",
       "required": true,
       "help": "token id"
+    },
+    {
+      "name": "amount",
+      "kind": "int64",
+      "required": true,
+      "help": "ZBC (atomic) that buys persistence, above 0; the fee pays the processing",
+      "min": 1
     }
   ],
   "body": [
@@ -32,10 +39,19 @@
       "name": "token_id",
       "encoding": "u64le",
       "from": "token_id"
+    },
+    {
+      "name": "amount",
+      "encoding": "u64le",
+      "from": "amount"
     }
   ],
   "example": {
-    "token_id": "123456789"
+    "token_id": "123456789",
+    "amount": "100000000"
   },
-  "notes": []
+  "notes": [
+    "Rule uniform_fee_refund: every chain refuses a 8-byte body without the amount."
+  ],
+  "rules": []
 }

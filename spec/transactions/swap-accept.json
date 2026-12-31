@@ -4,7 +4,7 @@
   "type": 19,
   "command": "swap-accept",
   "binary": "zbc-swap-accept",
-  "description": "Fill an open swap offer.",
+  "description": "Fill an open swap offer at the terms you name: the offer's give and want, as you saw them.",
   "sender_key": "sender_privkey",
   "recipient": "none",
   "options": [
@@ -25,6 +25,32 @@
       "kind": "int64",
       "required": true,
       "help": "offer id"
+    },
+    {
+      "name": "give_token",
+      "kind": "int64",
+      "required": true,
+      "help": "the token the maker gives, which you receive (0 = ZBC)"
+    },
+    {
+      "name": "give_amount",
+      "kind": "int64",
+      "required": true,
+      "help": "atomic, what you receive, above 0",
+      "min": 1
+    },
+    {
+      "name": "want_token",
+      "kind": "int64",
+      "required": true,
+      "help": "the token the maker wants, which you pay (0 = ZBC)"
+    },
+    {
+      "name": "want_amount",
+      "kind": "int64",
+      "required": true,
+      "help": "atomic, what you pay, above 0",
+      "min": 1
     }
   ],
   "body": [
@@ -32,10 +58,37 @@
       "name": "offer_id",
       "encoding": "u64le",
       "from": "offer_id"
+    },
+    {
+      "name": "give_token",
+      "encoding": "u64le",
+      "from": "give_token"
+    },
+    {
+      "name": "give_amount",
+      "encoding": "u64le",
+      "from": "give_amount"
+    },
+    {
+      "name": "want_token",
+      "encoding": "u64le",
+      "from": "want_token"
+    },
+    {
+      "name": "want_amount",
+      "encoding": "u64le",
+      "from": "want_amount"
     }
   ],
   "example": {
-    "offer_id": "42"
+    "offer_id": "42",
+    "give_token": "0",
+    "give_amount": "100000000",
+    "want_token": "123456789",
+    "want_amount": "5000"
   },
-  "notes": []
+  "notes": [
+    "Rule swap_accept_terms: the chain fills the offer only while it still holds exactly these terms (40-byte body)."
+  ],
+  "rules": []
 }

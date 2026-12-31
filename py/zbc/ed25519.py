@@ -22,6 +22,8 @@ def _recover_x(y: int, sign: int) -> int:
         x = x * I % P
     if (v * x * x - u) % P != 0:
         raise ValueError("not a point on the curve")
+    if x == 0 and sign == 1:   # before the negation, which would make it P: x = 0 has no negative (y = 1 and y = p - 1)
+        raise ValueError("non-canonical point")
     if (x & 1) != sign:
         x = P - x
     return x
@@ -68,8 +70,6 @@ def _decode(b: bytes):
     if y >= P:
         raise ValueError("non-canonical point")
     x = _recover_x(y, sign)
-    if x == 0 and sign == 1:
-        raise ValueError("non-canonical point")
     return (x, y, 1, x * y % P)
 
 
@@ -101,10 +101,33 @@ def sign(message: bytes, seed: bytes) -> bytes:
     return big_r + ((r + k * a) % L).to_bytes(32, "little")
 
 
+# The points of small order as they may stand in a key or a signature (signing.md 1a): ten encodings, because the comparison
+# leaves the sign bit, the top bit of the last byte, out. A public key or an R among them is refused, as libsodium and so the node
+# do: with such a key one signature holds for every message.
+SMALL_ORDER = tuple(bytes.fromhex(h) for h in (
+    "0100000000000000000000000000000000000000000000000000000000000000",
+    "0100000000000000000000000000000000000000000000000000000000000080",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000000000000080",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa"))
+_SMALL_ORDER_MASKED = frozenset(p[:31] + bytes([p[31] & 0x7f]) for p in SMALL_ORDER)
+
+
+def has_small_order(point: bytes) -> bool:
+    """Whether these 32 bytes are a point of small order, compared with the sign bit (the top bit of the last byte) left out."""
+    point = bytes(point)
+    return len(point) == 32 and point[:31] + bytes([point[31] & 0x7f]) in _SMALL_ORDER_MASKED
+
+
 def verify(message: bytes, signature: bytes, pub: bytes) -> bool:
-    """True when `signature` is a valid signature of `message` by `pub`. Never raises."""
+    """True when `signature` is a valid signature of `message` by `pub`. Never raises. Refuses what libsodium refuses."""
     try:
-        if len(signature) != 64 or len(pub) != 32:
+        if len(signature) != 64 or len(pub) != 32 or has_small_order(pub) or has_small_order(signature[:32]):
             return False
         a = _decode(pub)
         big_r = _decode(signature[:32])

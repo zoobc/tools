@@ -18,7 +18,7 @@
       "name": "owner_privkey",
       "kind": "privkey",
       "required": true,
-      "help": "the signing key (64 hex). Named owner_privkey: ZBC_KEY does not apply, pass it explicitly"
+      "help": "the signing key (64 hex). Named owner_privkey: ZBC_KEY does not apply; '-' = standard input"
     },
     {
       "name": "relay_key",
@@ -39,5 +39,6 @@
   },
   "notes": [
     "No zbc-cli subcommand."
-  ]
+  ],
+  "rules": []
 }

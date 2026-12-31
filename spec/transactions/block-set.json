@@ -1,0 +1,45 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "SetBlockLines",
+  "type": 66,
+  "command": "block-set",
+  "binary": null,
+  "description": "Write lines of your one blocking list, up to 32 in one transaction.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "holder",
+    "chain"
+  ],
+  "needs_node": false,
+  "custom": "block_lines",
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "lines",
+      "kind": "string",
+      "required": true,
+      "help": "\"block|allow <kind|everything> <everybody|me|address>\", comma separated"
+    }
+  ],
+  "body": [
+    {
+      "name": "lines",
+      "encoding": "custom",
+      "from": "lines",
+      "computed": "u8 count ‖ per line: u8 op (1 block, 2 allow) ‖ u8 kind (0 to 11) ‖ u8 who (0 everybody, 1 me, 2 an account) ‖ for an account its 32-byte entry"
+    }
+  ],
+  "example": {
+    "lines": "block games everybody,allow games ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I,block funds me"
+  },
+  "notes": [
+    "commands.md 11. Without a fee given, the default fee is paid once per line."
+  ],
+  "rules": []
+}

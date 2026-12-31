@@ -1,0 +1,69 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "ExtendVoucher",
+  "type": 65,
+  "command": "voucher-extend",
+  "binary": null,
+  "description": "Pay a waiting voucher a longer life; anybody may.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "message",
+    "encrypt"
+  ],
+  "needs_node": false,
+  "custom": null,
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "create_tx_id",
+      "kind": "int64",
+      "required": true,
+      "help": "the id of the CreateVoucher that made the voucher"
+    },
+    {
+      "name": "claim_key",
+      "kind": "hex32",
+      "required": true,
+      "help": "the voucher's PUBLIC claim key (64 hex), never its QR text"
+    },
+    {
+      "name": "extra_blocks",
+      "kind": "uint32",
+      "required": true,
+      "help": "blocks to add (30 days is 172800)",
+      "min": 1,
+      "max": 2102400
+    }
+  ],
+  "body": [
+    {
+      "name": "create_tx_id",
+      "encoding": "u64le",
+      "from": "create_tx_id"
+    },
+    {
+      "name": "claim_key",
+      "encoding": "hex",
+      "from": "claim_key",
+      "size": 32
+    },
+    {
+      "name": "extra_blocks",
+      "encoding": "u32le",
+      "from": "extra_blocks"
+    }
+  ],
+  "example": {
+    "create_tx_id": "-1234567890123456789",
+    "claim_key": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+    "extra_blocks": "172800"
+  },
+  "notes": [],
+  "rules": []
+}

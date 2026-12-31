@@ -46,5 +46,6 @@
   "notes": [
     "zbc-cli unlink-account; no single program.",
     "Rule account_groups: accepted from its activation height."
-  ]
+  ],
+  "rules": []
 }

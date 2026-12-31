@@ -37,48 +37,58 @@
       "name": "per_fire_amount",
       "kind": "int64",
       "required": true,
-      "help": "amount per fire (atomic), > 0"
+      "help": "amount per fire (atomic), > 0",
+      "min": 0
     },
     {
       "name": "interval_seconds",
       "kind": "int64",
       "required": false,
       "help": "seconds between fires",
-      "default": "0"
+      "default": "0",
+      "min": 0
     },
     {
       "name": "remaining_fires",
       "kind": "uint32",
       "required": true,
-      "help": "number of fires, >= 1"
+      "help": "number of fires, >= 1",
+      "min": 0,
+      "max": 2147483647
     },
     {
       "name": "cliff_seconds",
       "kind": "int64",
       "required": false,
       "help": "delay before the first fire",
-      "default": "0"
+      "default": "0",
+      "min": 0
     },
     {
       "name": "funding_mode",
       "kind": "uint8",
       "required": false,
       "help": "0 pre-lock now, 1 pull at fire",
-      "default": "0"
+      "default": "0",
+      "min": 0,
+      "max": 1
     },
     {
       "name": "cancel_policy",
       "kind": "uint8",
       "required": false,
       "help": "0 or 1",
-      "default": "0"
+      "default": "0",
+      "min": 0,
+      "max": 1
     },
     {
       "name": "end_time",
       "kind": "int64",
       "required": false,
       "help": "Unix-seconds cutoff, 0 = none",
-      "default": "0"
+      "default": "0",
+      "min": 0
     }
   ],
   "body": [
@@ -140,5 +150,6 @@
     "cancel_policy": "0",
     "end_time": "0"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
 }

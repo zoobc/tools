@@ -4,9 +4,9 @@ name: py
 
 on:
   push:
-    paths: ["py/**", "spec/**", ".github/workflows/py.yml"]
+    paths: ["py/**", "spec/**", "scripts/**", ".github/workflows/py.yml"]
   pull_request:
-    paths: ["py/**", "spec/**", ".github/workflows/py.yml"]
+    paths: ["py/**", "spec/**", "scripts/**", ".github/workflows/py.yml"]
 
 jobs:
   test:
@@ -23,5 +23,9 @@ jobs:
         run: cd py && python3 scripts/gen_commands.py && git diff --exit-code -- zbc/_commands.py
       - name: Every vector through the library and the CLI
         run: cd py && python3 -m unittest -v
+      - name: Typed node keys against a stand-in node
+        run: cd py && python3 ../scripts/check-node-key-cli.py python3 -m zbc.cli
+      - name: The commands of spec/commands.md against a stand-in node
+        run: cd py && python3 ../scripts/check-commands-cli.py python3 -m zbc.cli
       - name: The package installs and zbc-cli runs
         run: cd py && pip install . && zbc-cli list | head -1

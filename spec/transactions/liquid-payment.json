@@ -30,13 +30,15 @@
       "name": "amount",
       "kind": "int64",
       "required": true,
-      "help": "amount (atomic units)"
+      "help": "amount (atomic units)",
+      "min": 0
     },
     {
       "name": "complete_minutes",
       "kind": "uint64",
       "required": true,
-      "help": "minutes until fully vested"
+      "help": "minutes until fully vested",
+      "min": 0
     },
     {
       "name": "token_id",
@@ -70,6 +72,7 @@
     "complete_minutes": "60"
   },
   "notes": [
-    "zbc-cli liquid-payment always streams ZBC; the token_id field comes from zbc-liquid-pay --token <id>."
-  ]
+    "--token <id> says the same as token_id; two different ones are refused (cli-contract.md 1). zbc-liquid-pay has --token alone."
+  ],
+  "rules": []
 }

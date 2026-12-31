@@ -30,19 +30,22 @@
       "name": "amount",
       "kind": "int64",
       "required": true,
-      "help": "deposit (atomic), minimum 0.1 ZBC"
+      "help": "deposit (atomic), minimum 0.1 ZBC",
+      "min": 0
     },
     {
       "name": "target_height",
       "kind": "uint32",
       "required": false,
-      "help": "block height of the target (GET /api/v1/longevity/quote: state_target_height); omit both target fields to take them from the node"
+      "help": "block height of the target (GET /api/v1/longevity/quote: state_target_height); omit both target fields to take them from the node",
+      "min": 0
     },
     {
       "name": "target_bytes",
       "kind": "int64",
       "required": false,
-      "help": "billable size of the target: body + message bytes (quote: state_target_bytes)"
+      "help": "billable size of the target: body + message bytes (quote: state_target_bytes)",
+      "min": 0
     }
   ],
   "body": [
@@ -76,5 +79,6 @@
   "notes": [
     "No zbc-cli subcommand.",
     "The body states the target's height and billable size (rule longevity_stated_target, in force from block 0 on the relaunched chains); a node that predates the rule takes the 16-byte body without them."
-  ]
+  ],
+  "rules": []
 }

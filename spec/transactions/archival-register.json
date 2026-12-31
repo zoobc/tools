@@ -18,7 +18,7 @@
       "name": "owner_privkey",
       "kind": "privkey",
       "required": true,
-      "help": "the signing key (64 hex). Named owner_privkey: ZBC_KEY does not apply, pass it explicitly"
+      "help": "the signing key (64 hex). Named owner_privkey: ZBC_KEY does not apply; '-' = standard input"
     },
     {
       "name": "node_public_key",
@@ -30,13 +30,15 @@
       "name": "domain",
       "kind": "string",
       "required": true,
-      "help": "public domain"
+      "help": "public domain",
+      "min_bytes": 1
     },
     {
       "name": "url",
       "kind": "string",
       "required": true,
-      "help": "public API base URL"
+      "help": "public API base URL",
+      "min_bytes": 1
     }
   ],
   "body": [
@@ -63,5 +65,6 @@
   },
   "notes": [
     "No zbc-cli subcommand."
-  ]
+  ],
+  "rules": []
 }

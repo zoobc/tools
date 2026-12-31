@@ -24,7 +24,8 @@
       "name": "event_id",
       "kind": "string",
       "required": true,
-      "help": "external event id"
+      "help": "external event id",
+      "min_bytes": 1
     },
     {
       "name": "value",
@@ -49,5 +50,8 @@
     "event_id": "match-2026-09-16",
     "value": "home"
   },
-  "notes": []
+  "notes": [
+    "On a chain with typed node keys a node sends it from its own account, with fee 0 and no escrow (../node-keys.md 5); an ordinary account may send it too, and pays."
+  ],
+  "rules": []
 }

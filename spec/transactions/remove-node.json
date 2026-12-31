@@ -24,7 +24,8 @@
       "name": "node_privkey",
       "kind": "privkey",
       "required": true,
-      "help": "the node's private key; its public key is the body"
+      "help": "the node: its private key (64 hex; ed25519:<64 hex> on a chain with typed node keys), or the proof line ZBCNODE1:... its installer wrote (typed node keys; nothing secret); the node's ZNK_ name will do",
+      "env": "ZBC_NODE_KEY"
     }
   ],
   "body": [
@@ -38,6 +39,8 @@
     "node_privkey": "2222222222222222222222222222222222222222222222222222222222222222"
   },
   "notes": [
-    "zbc-node-remove takes (node_privkey, owner_privkey)."
-  ]
+    "zbc-node-remove takes (node_privkey, owner_privkey).",
+    "On a chain with typed node keys the body differs: ../node-keys.md 4."
+  ],
+  "rules": []
 }

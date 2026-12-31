@@ -1,6 +1,6 @@
 {
  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
- "description": "Exit codes and error_class for command-line mistakes (cli-contract.md 5), as zbc-cli behaves. A port's zbc-cli must produce the same exit code and error_class for the same arguments.",
+ "description": "Exit codes and error_class for command-line mistakes (cli-contract.md 5), as zbc-cli behaves. `error_has`: words the error holds. A port's zbc-cli must produce the same exit code and error_class for the same arguments.",
  "vectors": [
   {
    "case": "missing amount",
@@ -250,6 +250,8 @@
     "-",
     "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
     "1",
+    "--chain",
+    "zbc",
     "--genesis",
     "v1",
     "--offline"
@@ -261,6 +263,25 @@
    "env": {
     "ZBC_KEY": "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96"
    },
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96"
+   ]
+  },
+  {
+   "case": "a 64-hex recipient, the chain not named",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+    "1",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
    "output_excludes": [
     "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96"
    ]
@@ -300,7 +321,9 @@
     "--timestamp",
     "1700000000",
     "--genesis",
-    "v1",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--rule",
+    "multisig_participant_tag=on",
     "--offline"
    ],
    "stdin": null,
@@ -312,6 +335,163 @@
     "1111111111111111111111111111111111111111111111111111111111111111",
     "2222222222222222222222222222222222222222222222222222222222222222"
    ]
+  },
+  {
+   "case": "multisig without the chain's genesis hash",
+   "args": [
+    "multisig",
+    "2222222222222222222222222222222222222222222222222222222222222222",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX,ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I",
+    "2",
+    "0",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96,1111111111111111111111111111111111111111111111111111111111111111",
+    "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I",
+    "1000",
+    "--timestamp",
+    "1700000000",
+    "--genesis",
+    "v1",
+    "--rule",
+    "multisig_participant_tag=on",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "1111111111111111111111111111111111111111111111111111111111111111",
+    "2222222222222222222222222222222222222222222222222222222222222222"
+   ]
+  },
+  {
+   "case": "a rule not stated as on or off",
+   "args": [
+    "multisig",
+    "2222222222222222222222222222222222222222222222222222222222222222",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX,ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I",
+    "2",
+    "0",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96,1111111111111111111111111111111111111111111111111111111111111111",
+    "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I",
+    "1000",
+    "--timestamp",
+    "1700000000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--rule",
+    "multisig_participant_tag=maybe",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "1111111111111111111111111111111111111111111111111111111111111111",
+    "2222222222222222222222222222222222222222222222222222222222222222"
+   ]
+  },
+  {
+   "case": "finance-token without the amount",
+   "args": [
+    "finance-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "123456789",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false
+  },
+  {
+   "case": "swap-accept without the terms",
+   "args": [
+    "swap-accept",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "42",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false
+  },
+  {
+   "case": "store-file, a piece size that is not 1 MiB",
+   "args": [
+    "store-file",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "auto",
+    "4096",
+    "2048",
+    "100000000",
+    "11111111111111111111111111111111111111111111111111111111111111112222222222222222222222222222222222222222222222222222222222222222",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--rule",
+    "stored_file_size_bound=on",
+    "--rule",
+    "stored_file_owner_root=on",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false
+  },
+  {
+   "case": "store-file, a size the pieces cannot hold",
+   "args": [
+    "store-file",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "auto",
+    "3000000",
+    "1048576",
+    "100000000",
+    "11111111111111111111111111111111111111111111111111111111111111112222222222222222222222222222222222222222222222222222222222222222",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--rule",
+    "stored_file_size_bound=on",
+    "--rule",
+    "stored_file_owner_root=on",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false
+  },
+  {
+   "case": "store-file, a root that is not the pieces'",
+   "args": [
+    "store-file",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "3333333333333333333333333333333333333333333333333333333333333333",
+    "1500000",
+    "1048576",
+    "100000000",
+    "11111111111111111111111111111111111111111111111111111111111111112222222222222222222222222222222222222222222222222222222222222222",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--rule",
+    "stored_file_size_bound=on",
+    "--rule",
+    "stored_file_owner_root=on",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false
   },
   {
    "case": "approve-escrow bad approval",
@@ -433,19 +613,6 @@
    "success": true
   },
   {
-   "case": "verify-message legacy v1 (until 2026-12-01)",
-   "args": [
-    "verify-message",
-    "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I",
-    "hello zoobc",
-    "4cdf8cafca5d06dd6c81c5460c9affec7eada96a63943e485b673ae33da6330570885a8b3f5dd752cbbe2b4404ae9402cdd2f6c36a09941e5d8546dbdd4ef10b"
-   ],
-   "stdin": null,
-   "exit_code": 0,
-   "error_class": "ok",
-   "success": true
-  },
-  {
    "case": "send-zbc bare recipient",
    "args": [
     "send-zbc",
@@ -457,6 +624,2158 @@
     "--offline"
    ],
    "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true
+  },
+  {
+   "case": "the fee given twice",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "777",
+    "--fee",
+    "5000000",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false
+  },
+  {
+   "case": "the node's URL given twice",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "777",
+    "http://127.0.0.1:9",
+    "--api",
+    "http://127.0.0.1:9",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false
+  },
+  {
+   "case": "one argument too many",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "777",
+    "http://127.0.0.1:9",
+    "more",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false
+  },
+  {
+   "case": "a rule stated twice",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--rule",
+    "a_rule=on",
+    "--rule",
+    "a_rule=on",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false
+  },
+  {
+   "case": "a negative --fee",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "5",
+    "--fee",
+    "-1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "--fee must not be negative, got: -1"
+  },
+  {
+   "case": "a negative amount",
+   "args": [
+    "mint-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "7",
+    "-1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "amount must not be negative, got: -1"
+  },
+  {
+   "case": "a negative amount to pay",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "-5",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "amount must not be negative, got: -5"
+  },
+  {
+   "case": "a negative positional fee",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "5",
+    "-3",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "Fee must be a whole number of atomic units, got \"-3\""
+  },
+  {
+   "case": "a negative count of 32 bits",
+   "args": [
+    "scheduled-transfer",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "0",
+    "100000000",
+    "86400",
+    "-3",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "remaining_fires must not be negative, got: -3"
+  },
+  {
+   "case": "a negative id is an id",
+   "args": [
+    "mint-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "-7",
+    "1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true
+  },
+  {
+   "case": "a negative zero amount",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "-0",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "amount must not be negative, got: -0"
+  },
+  {
+   "case": "a negative zero amount of a token",
+   "args": [
+    "mint-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "7",
+    "-0",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "amount must not be negative, got: -0"
+  },
+  {
+   "case": "a negative zero count of 32 bits",
+   "args": [
+    "scheduled-transfer",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "0",
+    "100000000",
+    "86400",
+    "-0",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "remaining_fires must not be negative, got: -0"
+  },
+  {
+   "case": "a negative zero is an id",
+   "args": [
+    "mint-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "-0",
+    "1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true
+  },
+  {
+   "case": "json-input, a negative zero amount as a text",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"-0\"}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "amount must not be negative, got: -0"
+  },
+  {
+   "case": "a negative --escrow-commission",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "5",
+    "--escrow-commission",
+    "-1",
+    "--escrow-approver",
+    "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I",
+    "--escrow-timeout",
+    "1800000000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "--escrow-commission must not be negative, got: -1"
+  },
+  {
+   "case": "a negative --escrow-timeout",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "5",
+    "--escrow-approver",
+    "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I",
+    "--escrow-timeout",
+    "-1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "must not be negative, got: -1"
+  },
+  {
+   "case": "a negative --timestamp",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "5",
+    "--timestamp",
+    "-1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "must not be negative, got: -1"
+  },
+  {
+   "case": "json-input, a negative fee",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"fee\": -1}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "fee must not be negative, got: -1"
+  },
+  {
+   "case": "json-input, a negative fee as a text",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"fee\": \"-1\"}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "fee must not be negative, got: -1"
+  },
+  {
+   "case": "json-input, a negative amount",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": -1}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "amount must not be negative, got: -1"
+  },
+  {
+   "case": "json-input, a negative amount as a text",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"-1\"}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "amount must not be negative, got: -1"
+  },
+  {
+   "case": "json-input, a negative timestamp",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"timestamp\": -1}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "timestamp must not be negative, got: -1"
+  },
+  {
+   "case": "json-input, a negative escrow commission",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"escrow\": {\"approver\": \"ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I\", \"timeout\": 1800000000, \"commission\": -1}}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "escrow.commission must not be negative, got: -1"
+  },
+  {
+   "case": "json-input, the escrow's timeout is a word",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"escrow\": {\"approver\": \"ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I\", \"timeout\": \"abc\"}}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "escrow.timeout must be a whole number"
+  },
+  {
+   "case": "json-input, the escrow's timeout is a fraction",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"escrow\": {\"approver\": \"ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I\", \"timeout\": 1.5}}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "escrow.timeout must be a whole number"
+  },
+  {
+   "case": "json-input, the escrow's timeout is true",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"escrow\": {\"approver\": \"ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I\", \"timeout\": true}}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "escrow.timeout must be a whole number"
+  },
+  {
+   "case": "json-input, the escrow's timeout is null",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"escrow\": {\"approver\": \"ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I\", \"timeout\": null}}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "escrow.timeout must be a whole number"
+  },
+  {
+   "case": "json-input, the escrow's timeout is a list",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"escrow\": {\"approver\": \"ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I\", \"timeout\": [1800000000]}}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "escrow.timeout must be a whole number"
+  },
+  {
+   "case": "json-input, the escrow's commission is a fraction",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"escrow\": {\"approver\": \"ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I\", \"timeout\": 1800000000, \"commission\": 0.5}}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "escrow.commission must be a whole number"
+  },
+  {
+   "case": "json-input, the escrow's commission is an exponent",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"escrow\": {\"approver\": \"ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I\", \"timeout\": 1800000000, \"commission\": \"1e3\"}}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "escrow.commission must be a whole number"
+  },
+  {
+   "case": "json-input, the escrow's commission is a word",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"escrow\": {\"approver\": \"ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I\", \"timeout\": 1800000000, \"commission\": \"x\"}}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "escrow.commission must be a whole number"
+  },
+  {
+   "case": "json-input, the escrow's approver is a number",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"escrow\": {\"approver\": 5, \"timeout\": 1800000000}}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false
+  },
+  {
+   "case": "json-input, the escrow's instruction is a number",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"escrow\": {\"approver\": \"ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I\", \"timeout\": 1800000000, \"instruction\": 5}}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false
+  },
+  {
+   "case": "json-input, the escrow's numbers as texts",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"escrow\": {\"approver\": \"ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I\", \"timeout\": \"1800000000\", \"commission\": \"7\"}}",
+   "exit_code": 0,
+   "error_class": null,
+   "success": true
+  },
+  {
+   "case": "json-input, a fee with a fraction",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"fee\": 1.5}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "fee must be a whole number"
+  },
+  {
+   "case": "json-input, a fee that is true",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"fee\": true}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "fee must be a whole number"
+  },
+  {
+   "case": "json-input, an amount with a fraction",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": 1.5}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "amount must be a whole number"
+  },
+  {
+   "case": "a number in the digits of another script, as an amount",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "١٢",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "amount must be a whole number"
+  },
+  {
+   "case": "a number in full-width digits, as --fee",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "5",
+    "--fee",
+    "１２",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "--fee must be a whole number"
+  },
+  {
+   "case": "a number with a line end after it, as an amount",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "7\n",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "amount must be a whole number"
+  },
+  {
+   "case": "a number with a line end after it, as the positional fee",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "5",
+    "7\n",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "Fee must be a whole number of atomic units"
+  },
+  {
+   "case": "json-input, a fee in the digits of another script",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"fee\": \"\\u0661\\u0662\"}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "fee must be a whole number"
+  },
+  {
+   "case": "json-input, an amount with a line end after it",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"7\\n\"}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "amount must be a whole number"
+  },
+  {
+   "case": "a key typed in the place of the fee is not repeated",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1111111111111111111111111111111111111111111111111111111111111111",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed in the place of the fee is not repeated, --verbose",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1111111111111111111111111111111111111111111111111111111111111111",
+    "--genesis",
+    "v1",
+    "--offline",
+    "--verbose"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed in the place of an amount is not repeated",
+   "args": [
+    "mint-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "7",
+    "1111111111111111111111111111111111111111111111111111111111111111",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed in the place of the recipient, in capitals with 0x, is not repeated",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "0x1111111111111111111111111111111111111111111111111111111111111111",
+    "1",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111",
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed in the place of the timestamp is not repeated",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--timestamp",
+    "1111111111111111111111111111111111111111111111111111111111111111",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "two keys in one argument are not repeated",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "11111111111111111111111111111111111111111111111111111111111111112222222222222222222222222222222222222222222222222222222222222222",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111",
+    "2222222222222222222222222222222222222222222222222222222222222222"
+   ]
+  },
+  {
+   "case": "json-input, a key in the place of the fee is not repeated",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"fee\": \"1111111111111111111111111111111111111111111111111111111111111111\"}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "json-input, a key in the place of the amount is not repeated",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"1111111111111111111111111111111111111111111111111111111111111111\"}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed as the command is not repeated",
+   "args": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": null,
+   "success": null,
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "48 hex characters in the place of the fee are not repeated",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c"
+   ]
+  },
+  {
+   "case": "48 hex characters in the place of an amount are not repeated",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c"
+   ]
+  },
+  {
+   "case": "47 hex characters in the place of an amount are shown",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7"
+  },
+  {
+   "case": "json-input, 48 hex characters in the place of the amount are not repeated",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c\"}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c"
+   ]
+  },
+  {
+   "case": "a key with one wrong character in the place of the fee is not repeated",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1111111111111111111111111111111O11111111111111111111111111111111",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111O11111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key with one wrong character in the place of an amount is not repeated",
+   "args": [
+    "mint-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "7",
+    "1111111111111111111111111111111O11111111111111111111111111111111",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111O11111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key with two wrong characters in the place of an amount is not repeated",
+   "args": [
+    "mint-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "7",
+    "1111111111111111111111111111111O111111111111111111l1111111111111",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111O111111111111111111l1111111111111"
+   ]
+  },
+  {
+   "case": "a key with one wrong character and 0x in the place of an amount is not repeated",
+   "args": [
+    "mint-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "7",
+    "0x1111111111111111111111111111111O11111111111111111111111111111111",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111O11111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "json-input, a key with one wrong character in the place of the amount is not repeated",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"1111111111111111111111111111111O11111111111111111111111111111111\"}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111O11111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key with one wrong character typed as the command is not repeated",
+   "args": [
+    "1111111111111111111111111111111O11111111111111111111111111111111"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": null,
+   "success": null,
+   "output_excludes": [
+    "1111111111111111111111111111111O11111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "60 characters, one of them no hex, in the place of an amount are not repeated",
+   "args": [
+    "mint-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "7",
+    "1111111111111111111111111111111O1111111111111111111111111111",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111O1111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "59 characters, one of them no hex, in the place of an amount are shown",
+   "args": [
+    "mint-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "7",
+    "1111111111111111111111111111111O111111111111111111111111111",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "1111111111111111111111111111111O111111111111111111111111111"
+  },
+  {
+   "case": "60 characters, three of them no hex, in the place of an amount are shown",
+   "args": [
+    "mint-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "7",
+    "1111111111l11111111111111111111O111111111111111111I111111111",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "1111111111l11111111111111111111O111111111111111111I111111111"
+  },
+  {
+   "case": "130 characters, two of them no hex, in the place of an amount are not repeated",
+   "args": [
+    "mint-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "7",
+    "3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7O3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7l3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7O3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7l3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a"
+   ]
+  },
+  {
+   "case": "131 characters, two of them no hex, in the place of an amount are shown",
+   "args": [
+    "mint-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "7",
+    "3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7O3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7l3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7O3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7l3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7"
+  },
+  {
+   "case": "a key with one wrong character typed as an option, after two dashes, is not repeated",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--1111111111111111111111111111111O11111111111111111111111111111111",
+    "--genesis",
+    "v1",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "output_excludes": [
+    "1111111111111111111111111111111O11111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "--api with another scheme",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "ftp://127.0.0.1:9"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "is neither http:// nor https://"
+  },
+  {
+   "case": "--api that names a file",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "file:///var/lib/node"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "is neither http:// nor https://"
+  },
+  {
+   "case": "--api that names no host",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "http://"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "names no host"
+  },
+  {
+   "case": "--api that is empty",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    ""
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "names no host"
+  },
+  {
+   "case": "--api with a port that is no number",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "http://127.0.0.1:port"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "has a port that is not a number from 1 to 65535"
+  },
+  {
+   "case": "--api with a port above 65535",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "http://127.0.0.1:65536"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "has a port that is not a number from 1 to 65535"
+  },
+  {
+   "case": "--api with a space in its path",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "http://127.0.0.1:9/a b"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "its path holds"
+  },
+  {
+   "case": "--api with a name and a password before the host",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "http://user:word@127.0.0.1:9"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "its host part holds"
+  },
+  {
+   "case": "--api with a query",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "http://127.0.0.1:9/?x=1"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "its path holds"
+  },
+  {
+   "case": "--api with an IPv6 address that is not closed",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "http://[::1"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "does not close it"
+  },
+  {
+   "case": "the positional URL with another scheme",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "1000",
+    "ftp://127.0.0.1:9",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "is neither http:// nor https://"
+  },
+  {
+   "case": "--api that is no address, --offline: it is not looked at",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "ftp://127.0.0.1:9",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true
+  },
+  {
+   "case": "a key typed after --api names no machine: refused, and not repeated",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "is nothing but 64 hex characters, which names no machine",
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed after --api, no chain given: refused, and not repeated",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--api",
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "is nothing but 64 hex characters, which names no machine",
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed after --api, --offline: refused all the same",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "1111111111111111111111111111111111111111111111111111111111111111",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "is nothing but 64 hex characters, which names no machine",
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed after --api with a scheme, a port and a path",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "http://1111111111111111111111111111111111111111111111111111111111111111:8080/api"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "is nothing but 64 hex characters, which names no machine",
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed after --api in capitals with https and 0x",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "https://0x1111111111111111111111111111111111111111111111111111111111111111"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "is nothing but 66 hex characters, which names no machine",
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111",
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed as the positional URL",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "1000",
+    "1111111111111111111111111111111111111111111111111111111111111111",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "is nothing but 64 hex characters, which names no machine",
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "48 hex characters after --api, --offline: refused",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "is nothing but 48 hex characters, which names no machine",
+   "output_excludes": [
+    "3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c"
+   ]
+  },
+  {
+   "case": "47 hex characters after --api, --offline: a host like another, not looked at",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7c3a7",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true
+  },
+  {
+   "case": "ZBC_API holds a key: refused, and not repeated",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "env": {
+    "ZBC_API": "1111111111111111111111111111111111111111111111111111111111111111"
+   },
+   "error_has": "is nothing but 64 hex characters, which names no machine",
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "ZBC_API holds a key, --offline: refused all the same",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "env": {
+    "ZBC_API": "1111111111111111111111111111111111111111111111111111111111111111"
+   },
+   "error_has": "is nothing but 64 hex characters, which names no machine",
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "ZBC_API holds a key, --api names a node, --offline: what is typed wins",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "http://127.0.0.1:9",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true,
+   "env": {
+    "ZBC_API": "1111111111111111111111111111111111111111111111111111111111111111"
+   },
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "ZBC_API with another scheme and a key in it: the key is not repeated",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "env": {
+    "ZBC_API": "ftp://1111111111111111111111111111111111111111111111111111111111111111"
+   },
+   "error_has": "is neither http:// nor https://",
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed after --api with a port above 65535: the hex is seen before the port",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "1111111111111111111111111111111111111111111111111111111111111111:99999"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "is nothing but 64 hex characters, which names no machine",
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed after --api with a port above 65535, --offline: refused all the same",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "1111111111111111111111111111111111111111111111111111111111111111:99999",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "is nothing but 64 hex characters, which names no machine",
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed after --api with a space in its path: the path is refused first, and the key is not repeated",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "1111111111111111111111111111111111111111111111111111111111111111/a b"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "its path holds",
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed after --api with a name before it: the host part is refused first, and the key is not repeated",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "u@1111111111111111111111111111111111111111111111111111111111111111"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "its host part holds",
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed after --api with another scheme, --offline: not looked at, and signed",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "ftp://1111111111111111111111111111111111111111111111111111111111111111",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true,
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed after --api with a space in its path, --offline: not looked at, and signed",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "1111111111111111111111111111111111111111111111111111111111111111/a b",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true,
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "a key typed after --api with a name before it, --offline: not looked at, and signed",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "u@1111111111111111111111111111111111111111111111111111111111111111",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true,
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "ZBC_API with another scheme and a key in it, --offline: not looked at, and signed",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--fee",
+    "1000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true,
+   "env": {
+    "ZBC_API": "ftp://1111111111111111111111111111111111111111111111111111111111111111"
+   },
+   "output_excludes": [
+    "1111111111111111111111111111111111111111111111111111111111111111"
+   ]
+  },
+  {
+   "case": "ZBC_TIMEOUT='abc' is not used, and is no error",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true,
+   "env": {
+    "ZBC_TIMEOUT": "abc"
+   }
+  },
+  {
+   "case": "ZBC_TIMEOUT='12abc' is not used, and is no error",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true,
+   "env": {
+    "ZBC_TIMEOUT": "12abc"
+   }
+  },
+  {
+   "case": "ZBC_TIMEOUT='0' is not used, and is no error",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true,
+   "env": {
+    "ZBC_TIMEOUT": "0"
+   }
+  },
+  {
+   "case": "ZBC_TIMEOUT='86401' is not used, and is no error",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true,
+   "env": {
+    "ZBC_TIMEOUT": "86401"
+   }
+  },
+  {
+   "case": "ZBC_TIMEOUT='-5' is not used, and is no error",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true,
+   "env": {
+    "ZBC_TIMEOUT": "-5"
+   }
+  },
+  {
+   "case": "ZBC_TIMEOUT=' 5' is not used, and is no error",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true,
+   "env": {
+    "ZBC_TIMEOUT": " 5"
+   }
+  },
+  {
+   "case": "ZBC_TIMEOUT='+5' is not used, and is no error",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true,
+   "env": {
+    "ZBC_TIMEOUT": "+5"
+   }
+  },
+  {
+   "case": "ZBC_TIMEOUT='' is not used, and is no error",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true,
+   "env": {
+    "ZBC_TIMEOUT": ""
+   }
+  },
+  {
+   "case": "ZBC_TIMEOUT that is no number, and a --timeout that is none: the option is refused",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--timeout",
+    "abc",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "env": {
+    "ZBC_TIMEOUT": "abc"
+   }
+  },
+  {
+   "case": "--timeout of a day",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--timeout",
+    "86400",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 0,
+   "error_class": null,
+   "success": true
+  },
+  {
+   "case": "--timeout of more than a day",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--timeout",
+    "86401",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "is out of range (at most 86400)"
+  },
+  {
+   "case": "--timeout that fits no 64 bits",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX",
+    "1",
+    "--timeout",
+    "18446744073709551616",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "is out of range (at most 86400)"
+  },
+  {
+   "case": "json-input, a timeout of more than a day",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"timeout_seconds\": 86401}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false
+  },
+  {
+   "case": "json-input, a timeout of a day",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_L2HLFDOM_VKKKTEXX_C2P2M6LG_EB6ZNKSV_356SJUWW_5QPVHDE7_EFJA3PEX\", \"amount\": \"5\", \"timeout_seconds\": 86400}",
    "exit_code": 0,
    "error_class": null,
    "success": true
@@ -478,6 +2797,292 @@
    "exit_code": 2,
    "error_class": null,
    "success": null
+  },
+  {
+   "case": "a node's account as recipient, offline",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7",
+    "1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "a node's own account (type 17) receives nothing: name its owner's account",
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96"
+   ]
+  },
+  {
+   "case": "a node's account as recipient, online: refused before the node is asked",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7",
+    "1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "http://127.0.0.1:9",
+    "--timeout",
+    "2"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "a node's own account (type 17) receives nothing: name its owner's account",
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96"
+   ]
+  },
+  {
+   "case": "a node's account as recipient, --chain zbc",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7",
+    "1",
+    "--chain",
+    "zbc",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "a node's own account (type 17) receives nothing: name its owner's account",
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96"
+   ]
+  },
+  {
+   "case": "a node's account as recipient in the JSON",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7\", \"amount\": \"1\"}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "a node's own account (type 17) receives nothing: name its owner's account",
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96"
+   ]
+  },
+  {
+   "case": "a node's account as a token's recipient",
+   "args": [
+    "transfer-token",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7",
+    "42",
+    "1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "a node's own account (type 17) receives nothing: name its owner's account",
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96"
+   ]
+  },
+  {
+   "case": "a node's account as a message's recipient",
+   "args": [
+    "send-message",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7",
+    "--message",
+    "hello",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "a node's own account (type 17) receives nothing: name its owner's account",
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96"
+   ]
+  },
+  {
+   "case": "a node's account as the payer an escrow request goes to",
+   "args": [
+    "escrow-request",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7",
+    "1",
+    "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I",
+    "0",
+    "1900000000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "a node's own account (type 17) receives nothing: name its owner's account",
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96"
+   ]
+  },
+  {
+   "case": "a node's account as escrow approver, offline",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I",
+    "1",
+    "--escrow-timeout",
+    "1800000000",
+    "--escrow-approver",
+    "ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "a node's own account (type 17) approves no escrow",
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96"
+   ]
+  },
+  {
+   "case": "a node's account as escrow approver, online: refused before the node is asked",
+   "args": [
+    "send-zbc",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I",
+    "1",
+    "--escrow-timeout",
+    "1800000000",
+    "--escrow-approver",
+    "ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--api",
+    "http://127.0.0.1:9",
+    "--timeout",
+    "2"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "a node's own account (type 17) approves no escrow",
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96"
+   ]
+  },
+  {
+   "case": "a node's account as escrow approver in the JSON",
+   "args": [
+    "send-zbc",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"recipient\": \"ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I\", \"amount\": \"1\", \"escrow\": {\"approver\": \"ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7\", \"timeout\": 1800000000}}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "a node's own account (type 17) approves no escrow",
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96"
+   ]
+  },
+  {
+   "case": "a node's account as the approver an escrow request names",
+   "args": [
+    "escrow-request",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I",
+    "1",
+    "ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7",
+    "0",
+    "1900000000",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "error_has": "a node's own account (type 17) approves no escrow",
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96"
+   ]
+  },
+  {
+   "case": "a stake update with ZBC_NEW_NODE_KEY left in the environment",
+   "args": [
+    "update-node",
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7",
+    "1",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": null,
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "env": {
+    "ZBC_NEW_NODE_KEY": "ed25519:3333333333333333333333333333333333333333333333333333333333333333"
+   },
+   "error_has": "ZBC_NEW_NODE_KEY is set, but the command names no new key: give @env to change the node's key, or unset the variable to change the stake only",
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "3333333333333333333333333333333333333333333333333333333333333333"
+   ]
+  },
+  {
+   "case": "a stake update in the JSON with ZBC_NEW_NODE_KEY left in the environment",
+   "args": [
+    "update-node",
+    "--json-input",
+    "--genesis",
+    "cf30b4a8c165da3bc004b3a397b18c68986271b0395f9df0e984552fb455cf1d",
+    "--offline"
+   ],
+   "stdin": "{\"sender_privkey\": \"51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96\", \"node_privkey\": \"ZNK_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43WTXZ7\", \"locked_balance\": \"1\"}",
+   "exit_code": 2,
+   "error_class": "usage",
+   "success": false,
+   "env": {
+    "ZBC_NEW_NODE_KEY": "ed25519:3333333333333333333333333333333333333333333333333333333333333333"
+   },
+   "error_has": "ZBC_NEW_NODE_KEY is set, but the command names no new key: give @env to change the node's key, or unset the variable to change the stake only",
+   "output_excludes": [
+    "51bae95d58f32304a5c9d894819989a4fb04da6115d9a43612a026e7a5dd5d96",
+    "3333333333333333333333333333333333333333333333333333333333333333"
+   ]
   }
  ]
 }

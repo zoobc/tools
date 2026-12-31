@@ -1,0 +1,56 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "FundStoredFile",
+  "type": 296,
+  "command": "fund-stored-file",
+  "binary": "zbc-fund-stored-file",
+  "description": "Add to an active stored file's rent deposit; anyone may, and nothing added comes back.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "message",
+    "encrypt"
+  ],
+  "needs_node": false,
+  "custom": null,
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "file_root",
+      "kind": "hex32",
+      "required": true,
+      "help": "the stored file's root"
+    },
+    {
+      "name": "amount",
+      "kind": "int64",
+      "required": true,
+      "help": "atomic ZBC to add",
+      "min": 1000000
+    }
+  ],
+  "body": [
+    {
+      "name": "file_root",
+      "encoding": "hex",
+      "from": "file_root",
+      "size": 32
+    },
+    {
+      "name": "amount",
+      "encoding": "u64le",
+      "from": "amount"
+    }
+  ],
+  "example": {
+    "file_root": "1111111111111111111111111111111111111111111111111111111111111111",
+    "amount": "1000000"
+  },
+  "notes": [],
+  "rules": []
+}

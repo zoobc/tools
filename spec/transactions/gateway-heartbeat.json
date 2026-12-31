@@ -24,13 +24,15 @@
       "name": "gateway_privkey",
       "kind": "privkey",
       "required": true,
-      "help": "the gateway's own private key"
+      "help": "the gateway's own private key",
+      "env": "ZBC_REGISTERED_KEY"
     },
     {
       "name": "reference_height",
       "kind": "uint32",
       "required": true,
-      "help": "height of a recent confirmed block"
+      "help": "height of a recent confirmed block",
+      "min": 0
     },
     {
       "name": "reference_block_hash",
@@ -69,5 +71,6 @@
     "reference_height": "41154",
     "reference_block_hash": "1111111111111111111111111111111111111111111111111111111111111111"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
 }

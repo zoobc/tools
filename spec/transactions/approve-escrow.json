@@ -54,5 +54,6 @@
   },
   "notes": [
     "The tool reports escrowed_transaction_hash and transaction_id (int64 of the escrowed hash) next to its own transaction_hash."
-  ]
+  ],
+  "rules": []
 }

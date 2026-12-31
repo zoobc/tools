@@ -1,0 +1,80 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "DeclineEscrowRequest",
+  "type": 516,
+  "command": "decline-escrow-request",
+  "binary": null,
+  "description": "Decline an escrow request (as the payer) or a pending escrow (as the recipient).",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "message",
+    "encrypt",
+    "chain"
+  ],
+  "needs_node": false,
+  "custom": "decline",
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "target_id",
+      "kind": "int64",
+      "required": true,
+      "help": "the EscrowRequest's id, or the escrowed transaction's id"
+    },
+    {
+      "name": "reason",
+      "kind": "string",
+      "required": false,
+      "help": "why (UTF-8, at most 512 bytes)",
+      "default": ""
+    },
+    {
+      "name": "target",
+      "kind": "string",
+      "required": false,
+      "help": "'request' (you are the payer) or 'escrow' (you are the recipient)",
+      "default": "request"
+    },
+    {
+      "name": "counterparty",
+      "kind": "string",
+      "required": false,
+      "help": "who is told; left out: read from the node; '-' leaves it empty",
+      "default": ""
+    }
+  ],
+  "body": [
+    {
+      "name": "target_id",
+      "encoding": "u64le",
+      "from": "target_id"
+    },
+    {
+      "name": "reason",
+      "encoding": "str16",
+      "from": "reason"
+    },
+    {
+      "name": "target",
+      "encoding": "custom",
+      "from": "target",
+      "computed": "nothing for a request; one byte 01 for an escrow"
+    }
+  ],
+  "example": {
+    "target_id": "42",
+    "reason": "not mine",
+    "target": "escrow",
+    "counterparty": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I"
+  },
+  "notes": [
+    "commands.md 6.1. The envelope's recipient is the other side: the counterparty given, or read from the node."
+  ],
+  "rules": []
+}

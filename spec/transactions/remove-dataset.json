@@ -58,5 +58,6 @@
   },
   "notes": [
     "Node 0.6.0: the body is property and value only (the node does not compare the value); the setter and subject accounts that used to follow are gone."
-  ]
+  ],
+  "rules": []
 }

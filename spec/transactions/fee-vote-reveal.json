@@ -30,13 +30,15 @@
       "name": "recent_block_height",
       "kind": "uint32",
       "required": true,
-      "help": "reference block height"
+      "help": "reference block height",
+      "min": 0
     },
     {
       "name": "fee_vote",
       "kind": "int64",
       "required": true,
-      "help": "proposed fee multiplier"
+      "help": "proposed fee multiplier",
+      "min": 0
     }
   ],
   "body": [
@@ -68,5 +70,9 @@
     "recent_block_height": "1000",
     "fee_vote": "3"
   },
-  "notes": []
+  "notes": [
+    "On a chain with typed node keys the node's own account sends it, with fee 0 and no escrow: ../node-keys.md 5.",
+    "On a chain with typed node keys the body differs: ../node-keys.md 4."
+  ],
+  "rules": []
 }

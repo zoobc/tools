@@ -30,7 +30,8 @@
       "name": "give_amount",
       "kind": "int64",
       "required": true,
-      "help": "atomic"
+      "help": "atomic",
+      "min": 0
     },
     {
       "name": "want_token",
@@ -42,14 +43,16 @@
       "name": "want_amount",
       "kind": "int64",
       "required": true,
-      "help": "atomic"
+      "help": "atomic",
+      "min": 0
     },
     {
       "name": "expiry",
       "kind": "int64",
       "required": false,
       "help": "Unix seconds, 0 = good till cancelled",
-      "default": "0"
+      "default": "0",
+      "min": 0
     },
     {
       "name": "counterparty",
@@ -102,5 +105,6 @@
   },
   "notes": [
     "Node 0.6.0: the counterparty is length-prefixed (u32le) and typed; the node refuses a kind that cannot sign. zbc-swap-create (the single program) takes no counterparty: an open offer only."
-  ]
+  ],
+  "rules": []
 }

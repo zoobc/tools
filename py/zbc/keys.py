@@ -33,6 +33,10 @@ class KeyPair:
         """36-byte typed account address: 00000000 || public key."""
         return typed_address(ZOOBC, self.public_key)
 
+    def sign_digest(self, digest: bytes) -> bytes:
+        """The transaction signature of this account over a signing digest."""
+        return ed25519.sign(digest, self.seed)
+
 
 def key_pair(seed) -> KeyPair:
     """From a 32-byte seed, or its 64-hex form."""
@@ -83,7 +87,7 @@ def mnemonic_to_seed(mnemonic: str, passphrase: str = "") -> bytes:
 
 def slip10_derive(path: str, seed: bytes) -> bytes:
     """SLIP-10 for Ed25519 along a hardened-only path such as m/44'/883'/0'. Returns the 32-byte key."""
-    if not re.match(r"^m(/[0-9]+')+$", path):
+    if not re.fullmatch(r"m(/[0-9]+')+", path):
         raise ValueError("invalid derivation path: " + path)
     digest = hmac.new(b"ed25519 seed", seed, hashlib.sha512).digest()
     key, chain = digest[:32], digest[32:]

@@ -6,8 +6,7 @@ import struct
 from dataclasses import dataclass, field
 from typing import Optional, Union
 
-from . import ed25519
-from .address import EMPTY, is_hex, parse_address
+from .address import EMPTY, NODE_APPROVES_NO_ESCROW, NODE_RECEIVES_NOTHING, NodeAccountError, is_hex, is_node_account, parse_account
 from .keys import KeyPair, key_pair
 
 TX_SIGNING_TAG = b"ZBC-TX"
@@ -27,15 +26,23 @@ class Escrow:
     commission: int = 0
     timeout: int = 0
     instruction: str = ""
+    approver_bytes: bytes = b""      # the approver as typed bytes, instead of `approver`
+    escrow_request_id: int = 0       # the EscrowRequest this escrow funds (signing.md 3); 0 = none
+
+    def approver_account(self) -> bytes:
+        return self.approver_bytes or parse_account(self.approver, role="approver").bytes
 
     def to_bytes(self) -> bytes:
         ins = self.instruction.encode()
-        return parse_address(self.approver).bytes + u64(self.commission) + u64(self.timeout) + struct.pack("<I", len(ins)) + ins + b"\x00"
+        request = b"\x01" + struct.pack("<I", 0) + u64(self.escrow_request_id) if self.escrow_request_id else b"\x00"
+        return self.approver_account() + u64(self.commission) + u64(self.timeout) + struct.pack("<I", len(ins)) + ins + request
 
     def to_payload(self) -> dict:
-        d = {"approver_address": parse_address(self.approver).bytes.hex(), "commission": self.commission, "timeout": self.timeout}
+        d = {"approver_address": self.approver_account().hex(), "commission": self.commission, "timeout": self.timeout}
         if self.instruction:
             d["instruction"] = self.instruction
+        if self.escrow_request_id:
+            d.update(multi_party=True, escrow_request_id=str(self.escrow_request_id))
         return d
 
 
@@ -43,6 +50,7 @@ class Escrow:
 class SigningContext:
     version: int
     genesis_hash: bytes = b""
+    typed_node_keys: Optional[bool] = None   # what node/info said of the chain's node keys (node_key.typed_node_keys); None = nothing
 
     @classmethod
     def of(cls, genesis: Union[str, bytes]) -> "SigningContext":
@@ -95,10 +103,15 @@ class SignedTransaction:
 
 def sign_transaction(tx_type: int, timestamp: int, sender: KeyPair, recipient: bytes, fee: int, body: bytes,
                      ctx: SigningContext, escrow: Optional[Escrow] = None, message: bytes = b"", version: int = 1) -> SignedTransaction:
-    """Build, sign and hash a transaction for the chain of `ctx`; `recipient` is typed bytes or b''."""
+    """Build, sign and hash a transaction for the chain of `ctx`; `recipient` is typed bytes or b''.
+    NodeAccountError, before anything is signed, when the recipient or the escrow approver is a node's own account."""
+    if is_node_account(recipient):
+        raise NodeAccountError(NODE_RECEIVES_NOTHING)
+    if escrow and is_node_account(escrow.approver_account()):
+        raise NodeAccountError(NODE_APPROVES_NO_ESCROW)
     unsigned = unsigned_bytes(tx_type, timestamp, sender.account_bytes, recipient, fee, body, escrow, message, version)
     digest = signing_digest(unsigned, ctx)
-    signature = ed25519.sign(digest, sender.seed)
+    signature = sender.sign_digest(digest)
     full = unsigned + signature
     # 0.6.0 (rule typed_accounts_only): sender and recipient go typed, as signed (the node refuses a bare 32-byte key).
     recipient_json = recipient.hex() if recipient else ""

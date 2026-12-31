@@ -24,7 +24,9 @@
       "name": "version",
       "kind": "string",
       "required": true,
-      "help": "release version, 1-256 chars"
+      "help": "release version, 1-256 bytes",
+      "min_bytes": 1,
+      "max_bytes": 256
     },
     {
       "name": "manifest_hash",
@@ -62,5 +64,6 @@
     "manifest_hash": "1111111111111111111111111111111111111111111111111111111111111111",
     "release_address": "ZBC_2BFLEMTU_FO2KWOQT_NC6UMFPE_43ICESVX_DIAWXL4F_ECRTFSLX_Q43UIV2I"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
 }

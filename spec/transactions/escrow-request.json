@@ -6,13 +6,13 @@
   "binary": "zbc-escrow-request",
   "description": "Recipient-initiated escrow: ask proposed_sender to pay amount through an approver.",
   "sender_key": "sender_privkey",
-  "recipient": "none",
+  "recipient": "from:proposed_sender",
   "options": [
     "message",
     "encrypt"
   ],
   "needs_node": false,
-  "custom": null,
+  "custom": "escrow_request",
   "params": [
     {
       "name": "sender_privkey",
@@ -30,7 +30,8 @@
       "name": "amount",
       "kind": "int64",
       "required": true,
-      "help": "proposed amount (atomic units)"
+      "help": "proposed amount (atomic units)",
+      "min": 0
     },
     {
       "name": "approver",
@@ -43,13 +44,15 @@
       "kind": "int64",
       "required": false,
       "help": "approver commission (atomic units)",
-      "default": "0"
+      "default": "0",
+      "min": 0
     },
     {
       "name": "timeout",
       "kind": "int64",
       "required": true,
-      "help": "escrow timeout, future Unix seconds"
+      "help": "escrow timeout, future Unix seconds",
+      "min": 0
     },
     {
       "name": "instruction",
@@ -61,8 +64,11 @@
     {
       "name": "expiry",
       "kind": "uint64",
-      "required": true,
-      "help": "blocks the request stays open (a block count, not a time); the C++ tools compute ceil((timeout - now)/15 s) when it is 0 or omitted"
+      "required": false,
+      "help": "blocks the request stays open (a block count, not a time); 0 or omitted = the blocks until timeout at 15 s a block",
+      "default": "0",
+      "min": 0,
+      "max": 9223372036854775807
     }
   ],
   "body": [
@@ -99,7 +105,8 @@
     {
       "name": "expiry",
       "encoding": "u64le",
-      "from": "expiry"
+      "from": "expiry",
+      "computed": "the expiry given when it is above 0; else max(1, ceil((timeout - now) / 15)), now = this machine's clock in Unix seconds (not --timestamp), and a timeout not after now counts as 0 seconds"
     }
   ],
   "example": {
@@ -112,6 +119,9 @@
     "expiry": "240"
   },
   "notes": [
-    "zbc-escrow-request names its first field requester_privkey; zbc-cli uses sender_privkey (ZBC_KEY applies there)."
-  ]
+    "zbc-escrow-request names its first field requester_privkey; zbc-cli uses sender_privkey (ZBC_KEY applies there).",
+    "The envelope's recipient is the proposed sender (the payer), so its wallet is told and its history lists the request.",
+    "The request's expiry is a number of BLOCKS: the request closes at its own block's height + expiry. A Unix time here would keep it open for centuries."
+  ],
+  "rules": []
 }

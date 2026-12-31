@@ -44,20 +44,23 @@
       "name": "supply",
       "kind": "int64",
       "required": true,
-      "help": "total supply (atomic, 10^8 per unit)"
+      "help": "total supply (atomic, 10^8 per unit)",
+      "min": 0
     },
     {
       "name": "backing",
       "kind": "int64",
       "required": true,
-      "help": "ZBC locked as backing (atomic); 0 = unbacked"
+      "help": "ZBC locked as backing (atomic); 0 = unbacked",
+      "min": 0
     },
     {
       "name": "flags",
       "kind": "uint8",
       "required": false,
       "help": "bit0 redeemable, bit1 mintable, bit3 unbacked",
-      "default": "1"
+      "default": "1",
+      "min": 0
     }
   ],
   "body": [
@@ -100,5 +103,6 @@
     "backing": "100000000",
     "flags": "1"
   },
-  "notes": []
+  "notes": [],
+  "rules": []
 }

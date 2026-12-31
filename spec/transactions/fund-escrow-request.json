@@ -1,0 +1,50 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "SendZBC",
+  "type": 1,
+  "command": "fund-escrow-request",
+  "binary": null,
+  "description": "Fund an escrow request that names you as the payer: a SendZBC escrowed on the request's terms.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "message",
+    "encrypt",
+    "request"
+  ],
+  "needs_node": false,
+  "custom": "fund_escrow_request",
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "request_id",
+      "kind": "int64",
+      "required": true,
+      "help": "the EscrowRequest's id"
+    }
+  ],
+  "body": [
+    {
+      "name": "amount",
+      "encoding": "custom",
+      "from": "amount",
+      "computed": "u64le: the request's proposed_amount"
+    }
+  ],
+  "example": {
+    "request_id": "42"
+  },
+  "notes": [
+    "commands.md 6.2. The recipient is the requester; the envelope's escrow block names the request (signing.md 3).",
+    "Its vectors are in commands.json."
+  ],
+  "rules": [],
+  "vector": {
+    "file": "commands.json"
+  }
+}

@@ -1,0 +1,140 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "PlaceStopOrder",
+  "type": 278,
+  "command": "place-stop-order",
+  "binary": null,
+  "description": "Place an order that enters the book when a trade reaches its trigger price.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "message",
+    "encrypt"
+  ],
+  "needs_node": false,
+  "custom": null,
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "market_id",
+      "kind": "int64",
+      "required": true,
+      "help": "market id"
+    },
+    {
+      "name": "side",
+      "kind": "uint8",
+      "required": true,
+      "help": "0 = bid (buy base), 1 = ask",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "price",
+      "kind": "int64",
+      "required": true,
+      "help": "quote per base x 1e8",
+      "min": 1
+    },
+    {
+      "name": "amount",
+      "kind": "int64",
+      "required": true,
+      "help": "base amount, atomic",
+      "min": 1
+    },
+    {
+      "name": "trigger_price",
+      "kind": "int64",
+      "required": true,
+      "help": "quote per base x 1e8",
+      "min": 1
+    },
+    {
+      "name": "trigger_direction",
+      "kind": "uint8",
+      "required": true,
+      "help": "0 = fire when a trade is at or below the trigger, 1 = at or above",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "flags",
+      "kind": "uint8",
+      "required": false,
+      "help": "bit0 market",
+      "default": "0",
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "expiry",
+      "kind": "int64",
+      "required": false,
+      "help": "Unix seconds, 0 = good till cancelled",
+      "default": "0",
+      "min": 0
+    }
+  ],
+  "body": [
+    {
+      "name": "market_id",
+      "encoding": "u64le",
+      "from": "market_id"
+    },
+    {
+      "name": "side",
+      "encoding": "u8",
+      "from": "side"
+    },
+    {
+      "name": "price",
+      "encoding": "u64le",
+      "from": "price"
+    },
+    {
+      "name": "amount",
+      "encoding": "u64le",
+      "from": "amount"
+    },
+    {
+      "name": "flags",
+      "encoding": "u8",
+      "from": "flags"
+    },
+    {
+      "name": "expiry",
+      "encoding": "u64le",
+      "from": "expiry"
+    },
+    {
+      "name": "trigger_price",
+      "encoding": "u64le",
+      "from": "trigger_price"
+    },
+    {
+      "name": "trigger_direction",
+      "encoding": "u8",
+      "from": "trigger_direction"
+    }
+  ],
+  "example": {
+    "market_id": "7",
+    "side": "1",
+    "price": "250000000",
+    "amount": "100000000",
+    "trigger_price": "240000000",
+    "trigger_direction": "0",
+    "flags": "0",
+    "expiry": "1800000000"
+  },
+  "notes": [
+    "commands.md 1: an expiry that is not 0 must be after the transaction's timestamp."
+  ],
+  "rules": []
+}

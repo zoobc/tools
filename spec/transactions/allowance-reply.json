@@ -1,0 +1,48 @@
+{
+  "license": "MIT. Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci",
+  "name": "AllowanceReply",
+  "type": 71,
+  "command": "allowance-reply",
+  "binary": null,
+  "description": "Reply to an allowance offer; the offer's allowance pays the fee.",
+  "sender_key": "sender_privkey",
+  "recipient": "none",
+  "options": [
+    "message",
+    "encrypt"
+  ],
+  "needs_node": false,
+  "custom": "allowance_reply",
+  "params": [
+    {
+      "name": "sender_privkey",
+      "kind": "privkey",
+      "required": true,
+      "help": "the signing key: 32-byte Ed25519 seed as 64 hex; '-' or omitted = ZBC_KEY"
+    },
+    {
+      "name": "offer_tx_id",
+      "kind": "int64",
+      "required": true,
+      "help": "the id of the OfferReplyAllowance"
+    }
+  ],
+  "body": [
+    {
+      "name": "offer_tx_id",
+      "encoding": "u64le",
+      "from": "offer_tx_id"
+    }
+  ],
+  "example": {
+    "offer_tx_id": "42"
+  },
+  "notes": [
+    "commands.md 5. The node names the recipient (the offer's giver) and the fee; it does not run --offline.",
+    "Its vectors are in commands.json."
+  ],
+  "rules": [],
+  "vector": {
+    "file": "commands.json"
+  }
+}
