@@ -32,6 +32,8 @@ jobs:
       - name: Configure
         run: cmake -S cpp -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
       - name: Build
-        run: cmake --build build
+        run: |
+          cmake --build build -- -k 0 > /tmp/build.log 2>&1 && exit 0
+          tail -60 /tmp/build.log; grep -E 'error:|ld: |Undefined|referenced from' /tmp/build.log | sort -u | head -14 | sed 's/^/::error::/'; exit 1
       - name: Smoke test
         run: ctest --test-dir build --output-on-failure

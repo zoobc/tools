@@ -31,4 +31,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Every vector on macOS (CryptoKit)
-        run: cd swift && swift test -c release
+        run: |
+          cd swift && swift test -c release > /tmp/test.log 2>&1 && { tail -5 /tmp/test.log; exit 0; }
+          tail -60 /tmp/test.log; grep -E 'error:|failed' /tmp/test.log | sort -u | head -14 | sed 's/^/::error::/'; exit 1
