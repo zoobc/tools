@@ -81,6 +81,8 @@ public:
                                const std::vector<uint8_t>& signature,
                                const std::vector<uint8_t>& public_key);
 
+    static constexpr const char* kNoVerifierForType = "no signature of this account type can be checked by its address alone";
+
     /**
      * Multi-type signature verification (matching Go crypto.Signature.VerifySignature)
      *
@@ -178,12 +180,6 @@ public:
 
     // Extract public key from private key (Ed25519)
     static Result<std::vector<uint8_t>> ExtractPublicKey(
-        const std::vector<uint8_t>& private_key);
-
-    // Generate block seed (VRF signature of previous seed)
-    // This creates a deterministic but unpredictable seed for the next block
-    static Result<std::vector<uint8_t>> GenerateBlockSeed(
-        const std::vector<uint8_t>& previous_seed_hash,
         const std::vector<uint8_t>& private_key);
 
 private:

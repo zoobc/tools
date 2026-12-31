@@ -2,66 +2,52 @@
 // Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci
 
 #include <iostream>
-#include <iomanip>
-#include <sstream>
-#include <vector>
-#include <cstdlib>
+#include <string>
+
 #include <sodium.h>
-#include "zoobc/crypto/signature.h"
-#include "zoobc/crypto/slip10.h"
+
 #include "gen_common.h"
+#include "node_key_arg.h"
+#include "zoobc/common/no_core_dump.h"
+#include "zoobc/tools/typed_keys.h"
 
-// zbc-node-from-key — derive the ZNK node address from a 32-byte node private key.
+// zbc-node-from-key — what a node key shows in public: its type, its typed public key (as a genesis file states it), its key
+// hash, the node's name (ZNK_...) and the id a node that registers with it gets. The secret is never printed.
 // Shared I/O standard: JSON default, human in a terminal, -v/--json/--help.
-
-static std::vector<uint8_t> hex_to_bytes(const std::string& hex) {
-    std::vector<uint8_t> bytes;
-    if (hex.size() % 2) return bytes;
-    for (size_t i = 0; i + 1 < hex.size(); i += 2)
-        bytes.push_back(static_cast<uint8_t>(strtol(hex.substr(i, 2).c_str(), nullptr, 16)));
-    return bytes;
-}
-static std::string bytes_to_hex(const std::vector<uint8_t>& bytes) {
-    std::stringstream ss;
-    for (uint8_t b : bytes) ss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(b);
-    return ss.str();
-}
-
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
+    zoobc::tools::note_typed_and_guard_stderr(argc, argv);
     auto mode = zbctool::parse_mode(argc, argv);
     if (mode.help) {
-        std::cerr << "Usage: zbc-node-from-key <node_private_key_hex> [-v|--verbose] [--json]\n"
-                  << "  Derive the ZNK node address from a 32-byte node private key (64 hex chars).\n";
+        std::cerr << "Usage: zbc-node-from-key <key> [-v|--verbose] [--json]\n" << zbctool::kNodeKeyArgHelp
+                  << "  Prints the key's type, public key and hash, the node's name (ZNK_...) and its node id; never the secret.\n";
         return 0;
     }
-
-    std::string privkey_hex;
+    std::string arg;
     for (int i = 1; i < argc; ++i) {
-        std::string a = argv[i];
+        const std::string a = argv[i];
         if (zbctool::is_mode_flag(a)) continue;
-        if (!a.empty() && a[0] != '-') privkey_hex = a;
+        if (zbctool::is_option(a)) return zbctool::refuse_option(argv[0], a);
+        if (!a.empty()) arg = a;
     }
-    if (privkey_hex.empty()) { std::cerr << "Error: node private key required (run with --help)\n"; return zbctool::kExitUsage; }
-
-    auto pk = hex_to_bytes(privkey_hex);
-    if (pk.size() != 32) { std::cerr << "Error: private key must be 32 bytes (64 hex chars)\n"; return zbctool::kExitUsage; }
+    if (arg.empty()) { std::cerr << "Error: node key required (run with --help)\n"; return zbctool::kExitUsage; }
     if (sodium_init() < 0) { std::cerr << "Error: libsodium init failed\n"; return 1; }
+    auto key = zbctool::read_node_key_arg(arg);
+    if (key.IsErr()) { std::cerr << "Error: " << key.GetError().message << "\n"; return zbctool::kExitUsage; }
 
-    std::vector<uint8_t> public_key(crypto_sign_ed25519_PUBLICKEYBYTES), secret(crypto_sign_ed25519_SECRETKEYBYTES);
-    if (crypto_sign_ed25519_seed_keypair(public_key.data(), secret.data(), pk.data()) != 0) {
-        std::cerr << "Error: failed to derive keypair from seed\n"; return 1;
-    }
-    std::string addr = zoobc::crypto::ZoobcAddress::Encode(public_key, "ZNK");
-    if (addr.empty()) { std::cerr << "Error: address encoding failed\n"; return 1; }
-
+    const auto& pub = key.Value().PublicKey();
+    const std::vector<uint8_t> hash(pub.Hash().begin(), pub.Hash().end());
+    char hash_hex[65];
+    sodium_bin2hex(hash_hex, sizeof hash_hex, hash.data(), hash.size());
+    const std::string type = zoobc::crypto::NodeKeyTypeWord(pub.Type()), typed = zoobc::crypto::NodeKeyPublicText(pub),
+                      name = zoobc::crypto::NodeKeyName(pub),
+                      id = std::to_string(zoobc::crypto::NodeIdOfKeyHash(hash));
     if (!mode.verbose) {
-        std::cout << "{\"private_key\":\"" << privkey_hex << "\",\"public_key\":\"" << bytes_to_hex(public_key)
-                  << "\",\"node_address\":\"" << addr << "\"}\n";
+        std::cout << "{\"node_key_type\":\"" << type << "\",\"typed_key\":\"" << typed << "\",\"node_public_key\":\"" << hash_hex
+                  << "\",\"node_address\":\"" << name << "\",\"node_id\":\"" << id << "\"}\n";
         return 0;
     }
-    std::cout << "ZooBC Node Address from Private Key\n==================================\n\n"
-              << "Node private key (seed): " << privkey_hex << "\n"
-              << "Node public key:         " << bytes_to_hex(public_key) << "\n"
-              << "ZNK Node Address:        " << addr << "\n";
+    std::cout << "type:       " << type << "\npublic key: " << typed << "\nkey hash:   " << hash_hex << "\nname:       " << name
+              << "\nnode id:    " << id << "\n";
     return 0;
 }

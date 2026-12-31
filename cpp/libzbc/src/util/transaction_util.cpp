@@ -4,12 +4,17 @@
 #include <algorithm>
 #include "zoobc/common/constants.h"
 #include "zoobc/util/transaction_util.h"
+#include "zoobc/crypto/node_key.h"
 #include "zoobc/consensus/rule_activation.h"
 #include "zoobc/crypto/hash.h"
-#include "zoobc/crypto/address_decode.h"
+#include "zoobc/crypto/quantum_account.h"
+#include "zoobc/util/safe_math.h"
+#include "zoobc/util/address_text_063.h"   // rule token_name_not_address: 0.6.3's reading, frozen
+#include "zoobc/util/address_text_070.h"   // rule token_name_not_tron_ss58_address: Tron and SS58 always, frozen
 #include "zoobc/common/chain_identity.h"
 #include <cstring>
 #include <cctype>
+#include <limits>
 #include <string>
 #include <unordered_set>
 #include "nlohmann/json.hpp"
@@ -235,7 +240,8 @@ bool TransactionUtil::HasValidTokenSymbolCharset(const std::string& symbol) {
     return true;
 }
 
-bool TransactionUtil::HasValidTokenNameShape(const std::string& name, std::string* why, bool refuse_address) {
+bool TransactionUtil::HasValidTokenNameShape(const std::string& name, std::string* why, bool refuse_address,
+                                             bool refuse_tron_ss58, bool refuse_quantum) {
     auto fail = [&](const char* r) { if (why) *why = r; return false; };
     if (name.empty()) return fail("name is empty");
     if (name.size() > kMaxTokenNameBytes) return fail("name is longer than 64 bytes");
@@ -273,8 +279,14 @@ bool TransactionUtil::HasValidTokenNameShape(const std::string& name, std::strin
         if (other_space) return fail("name contains a space other than U+0020");
     }
     if (refuse_address) {
-        // Rule token_name_not_address (owner decision 11, D21): the node's own parser decides, not a pattern.
-        if (crypto::DecodeAddress(name).IsOk()) return fail("name is an account address");
+        // Rule token_name_not_address (owner decision 11, D21): the node's own parser decides, not a pattern; the parser of
+        // release 0.6.3, frozen (src/util/address_text_063.cpp), never the decoder the API and the tools improve.
+        if (address_text_063::TokenNameReadsAsAddress(name)) return fail("name is an account address");
+        // Rule token_name_not_tron_ss58_address (bundle 700): a Tron or SS58 address whatever its first letters (0.6.3's
+        // parser refused one beginning like a Bitcoin bech32, Cardano or Tezos address before it reached those readers).
+        if (refuse_tron_ss58 && address_text_070::TronOrSs58Address(name)) return fail("name is an account address");
+        // Rule quantum_accounts (bundle 703): the text of a ZBQ_ address, in any case and with any separators or none.
+        if (refuse_quantum && crypto::quantum_account::ReadsAsAddress(name)) return fail("name is an account address");
         std::string h = name;
         if (h.size() > 2 && h[0] == '0' && (h[1] == 'x' || h[1] == 'X')) h = h.substr(2);
         bool typed_hex = h.size() == 72;
@@ -318,6 +330,11 @@ bool TransactionUtil::BareAccountsRefused() {
 
 bool TransactionUtil::FullKeyFormRefused(const std::vector<uint8_t>& a, uint32_t at_height) {
     return IsFullKeyAccountForm(a) && consensus::RuleClock::Active("canonical_account_forms", at_height);
+}
+
+bool TransactionUtil::QuantumAccountsActive(uint32_t at_height) {
+    static_assert(ACCOUNT_TYPE_QUANTUM == crypto::quantum_account::kAccountType && QUANTUM_SIGNATURE_LENGTH == crypto::quantum_account::kSignatureSize);
+    return consensus::RuleClock::Active("quantum_accounts", at_height);
 }
 
 Result<std::vector<uint8_t>> TransactionUtil::GetTransactionBytes(
@@ -786,6 +803,10 @@ uint32_t TransactionUtil::GetAccountPublicKeyLength(int32_t account_type) {
             return ETH_ADDRESS_SIZE;    // 20 bytes (Keccak address, verifies like ETH)
         case ACCOUNT_TYPE_DATASET:
             return PUBLIC_KEY_SIZE;  // 32 bytes (the creating transaction's hash; ZBS_)
+        case ACCOUNT_TYPE_NODE:
+            return PUBLIC_KEY_SIZE;  // 32 bytes (the hash of the node key)
+        case ACCOUNT_TYPE_QUANTUM:
+            return PUBLIC_KEY_SIZE;  // 32 bytes (the hash of its two public keys)
         default:
             return PUBLIC_KEY_SIZE;  // Default to 32 bytes
     }
@@ -820,9 +841,12 @@ uint32_t TransactionUtil::GetSignatureLength(int32_t account_type) {
         case ACCOUNT_TYPE_BTC_P2WPKH:
         case ACCOUNT_TYPE_RIPPLE:
         case ACCOUNT_TYPE_BTC_P2WSH:   // a script hash: cannot sign
+        case ACCOUNT_TYPE_NODE:        // the typed node signature: its first byte says which key type
             return 0;
         case ACCOUNT_TYPE_ESTONIA_EID:
             return ESTONIA_EID_SIGNATURE_LENGTH;  // 96, as Go and crypto::Signature::GetSignatureSize; no verifier
+        case ACCOUNT_TYPE_QUANTUM:
+            return QUANTUM_SIGNATURE_LENGTH;  // 3,828: [32 + 1312 keys] + ed25519 sig + ML-DSA-44 sig
         default:
             return ZBC_SIGNATURE_LENGTH;  // Empty, DataSet, unknown: none can send
     }
@@ -862,20 +886,19 @@ Result<int64_t> TransactionUtil::ParseSendZBCBodyBytes(const std::vector<uint8_t
     return static_cast<int64_t>(ReadUint64LE(body_bytes.data()));
 }
 
-// NodeRegistration body: NodePublicKey + AccountAddress + LockedBalance + POOWN
-// Go: common/transaction/nodeRegistration.go - GetBodyBytes
+// NodeRegistration body: typed node key (type(1) ‖ key) + AccountAddress + LockedBalance + POOWN
 std::vector<uint8_t> TransactionUtil::GetNodeRegistrationBodyBytes(
-    const std::vector<uint8_t>& node_public_key,
+    const std::vector<uint8_t>& typed_node_key,
     const std::vector<uint8_t>& account_address,
     int64_t locked_balance,
     const std::vector<uint8_t>& proof_of_ownership) {
 
     std::vector<uint8_t> buffer;
-    buffer.reserve(node_public_key.size() + account_address.size() +
+    buffer.reserve(typed_node_key.size() + account_address.size() +
                    BALANCE_SIZE + proof_of_ownership.size());
 
-    // 1. NodePublicKey (32 bytes)
-    buffer.insert(buffer.end(), node_public_key.begin(), node_public_key.end());
+    // 1. The typed node key (33 or 1,313 bytes: the type byte gives the length)
+    buffer.insert(buffer.end(), typed_node_key.begin(), typed_node_key.end());
 
     // 2. AccountAddress (full address with type prefix: 4 + 32 = 36 bytes for ZBC)
     buffer.insert(buffer.end(), account_address.begin(), account_address.end());
@@ -889,23 +912,41 @@ std::vector<uint8_t> TransactionUtil::GetNodeRegistrationBodyBytes(
     return buffer;
 }
 
-// Go: common/transaction/nodeRegistration.go - ParseBodyBytes
+namespace {
+// The typed node key at `offset` (type(1) ‖ key; the type gives the length). Moves `offset` past it.
+Result<crypto::NodePublicKey> TakeTypedNodeKey(const std::vector<uint8_t>& bytes, size_t& offset, const char* what) {
+    if (offset >= bytes.size()) return Error{ErrorCode::ValidationError, std::string(what) + ": no node key"};
+    auto type = crypto::ParseNodeKeyType(bytes[offset]);
+    if (type.IsErr()) return Error{ErrorCode::ValidationError, std::string(what) + ": " + type.GetError().message};
+    const size_t size = 1 + crypto::NodePublicKeySize(type.Value());
+    if (bytes.size() - offset < size) return Error{ErrorCode::ValidationError, std::string(what) + ": the node key is cut short"};
+    auto key = crypto::NodePublicKey::FromTyped(std::vector<uint8_t>(bytes.begin() + offset, bytes.begin() + offset + size));
+    if (key.IsErr()) {
+        // The type and the length are right here, so what is left to refuse is the key itself; a hash that failed is this node's.
+        const bool verdict = key.GetError().code == ErrorCode::InvalidPublicKey || key.GetError().code == ErrorCode::ValidationError ||
+                             key.GetError().code == ErrorCode::InvalidArgument;
+        return Error{verdict ? ErrorCode::ValidationError : ErrorCode::Internal, std::string(what) + ": " + key.GetError().message};
+    }
+    offset += size;
+    return key;
+}
+std::vector<uint8_t> HashOf(const crypto::NodePublicKey& key) { return std::vector<uint8_t>(key.Hash().begin(), key.Hash().end()); }
+}  // namespace
+
 Result<model::NodeRegistrationTransactionBody> TransactionUtil::ParseNodeRegistrationBodyBytes(
     const std::vector<uint8_t>& body_bytes) {
 
     model::NodeRegistrationTransactionBody body;
     size_t offset = 0;
 
-    // Minimum size check for header fields
-    // NodePublicKey (32) + AccountType (4) is minimum before we know account address length
-    if (body_bytes.size() < NODE_PUBLIC_KEY_SIZE + ACCOUNT_TYPE_SIZE) {
+    // 1. The typed node key; its hash is the node's name everywhere else
+    auto key = TakeTypedNodeKey(body_bytes, offset, "NodeRegistration");
+    if (key.IsErr()) return Error{key.GetError()};
+    body.typed_node_key = key.Value().Typed();
+    body.node_public_key = HashOf(key.Value());
+    if (body_bytes.size() < offset + ACCOUNT_TYPE_SIZE) {
         return Error{ErrorCode::ValidationError, "NodeRegistration body too short"};
     }
-
-    // 1. Parse NodePublicKey (32 bytes)
-    body.node_public_key.assign(body_bytes.begin() + offset,
-                                 body_bytes.begin() + offset + NODE_PUBLIC_KEY_SIZE);
-    offset += NODE_PUBLIC_KEY_SIZE;
 
     // 2. Parse AccountAddress (type prefix + public key)
     // First read account type to determine public key length
@@ -927,9 +968,8 @@ Result<model::NodeRegistrationTransactionBody> TransactionUtil::ParseNodeRegistr
     offset += BALANCE_SIZE;
 
     // 4. Parse ProofOfOwnership (remaining bytes)
-    // POOWN structure: message_bytes (variable) + signature (64)
-    // For ZBC: message = account_addr (36) + block_hash (32) + height (4) = 72 bytes
-    // Total POOWN for ZBC = 72 + 64 = 136 bytes
+    // message = account_addr (36 for ZBC) + block_hash (32) + height (4), then the typed signature (65 or 2,421):
+    // transaction/node_ownership.h
     if (body_bytes.size() > offset) {
         body.proof_of_ownership.assign(body_bytes.begin() + offset, body_bytes.end());
     }
@@ -937,16 +977,21 @@ Result<model::NodeRegistrationTransactionBody> TransactionUtil::ParseNodeRegistr
     return body;
 }
 
-// UpdateNodeRegistration body: NodePublicKey + LockedBalance + POOWN
-// Go: common/transaction/nodeRegistrationUpdate.go - GetBodyBytes
+// UpdateNodeRegistration body: key hash(32) + LockedBalance(8) + new key (0x00: none; else type(1) ‖ key) + POOWN
+// or, rule node_raise_by_owner, the first two alone (GetNodeRaiseBodyBytes)
+std::vector<uint8_t> TransactionUtil::GetNodeRaiseBodyBytes(const std::vector<uint8_t>& node_public_key, int64_t locked_balance) {
+    std::vector<uint8_t> buffer = node_public_key;
+    WriteUint64LE(buffer, static_cast<uint64_t>(locked_balance));
+    return buffer;
+}
 std::vector<uint8_t> TransactionUtil::GetUpdateNodeRegistrationBodyBytes(
     const std::vector<uint8_t>& node_public_key,
     int64_t locked_balance,
     const std::vector<uint8_t>& proof_of_ownership,
-    const std::vector<uint8_t>& new_node_public_key) {
+    const std::vector<uint8_t>& new_typed_node_key) {
 
     std::vector<uint8_t> buffer;
-    buffer.reserve(node_public_key.size() + BALANCE_SIZE + proof_of_ownership.size() + new_node_public_key.size());
+    buffer.reserve(node_public_key.size() + BALANCE_SIZE + 1 + proof_of_ownership.size() + new_typed_node_key.size());
 
     // 1. NodePublicKey (32 bytes)
     buffer.insert(buffer.end(), node_public_key.begin(), node_public_key.end());
@@ -954,16 +999,29 @@ std::vector<uint8_t> TransactionUtil::GetUpdateNodeRegistrationBodyBytes(
     // 2. LockedBalance (8 bytes)
     WriteUint64LE(buffer, static_cast<uint64_t>(locked_balance));
 
-    // 3. ProofOfOwnership (message + signature)
-    buffer.insert(buffer.end(), proof_of_ownership.begin(), proof_of_ownership.end());
+    // 3. Rule node_key_rotation (20 F4): the new node key when the owner changes it; one zero byte when not (0 is no type)
+    if (new_typed_node_key.empty()) buffer.push_back(0);
+    buffer.insert(buffer.end(), new_typed_node_key.begin(), new_typed_node_key.end());
 
-    // 4. Rule node_key_rotation (20 F4): the new node key, when the owner rotates it.
-    buffer.insert(buffer.end(), new_node_public_key.begin(), new_node_public_key.end());
+    // 4. ProofOfOwnership (message + typed signature)
+    buffer.insert(buffer.end(), proof_of_ownership.begin(), proof_of_ownership.end());
 
     return buffer;
 }
 
-// EquivocationReport (type 60): len1 | header1 | sig1(64) | len2 | header2 | sig2(64).
+// The typed node signature that starts at `off` (its type byte gives its length), moved past; false when there is none.
+static bool TakeTypedSignature(const std::vector<uint8_t>& b, size_t& off, std::vector<uint8_t>& out) {
+    if (off >= b.size()) return false;
+    auto type = crypto::ParseNodeKeyType(b[off]);
+    if (type.IsErr()) return false;
+    const size_t size = crypto::NodeTypedSignatureSize(type.Value());
+    if (b.size() - off < size) return false;
+    out.assign(b.begin() + static_cast<std::ptrdiff_t>(off), b.begin() + static_cast<std::ptrdiff_t>(off + size));
+    off += size;
+    return true;
+}
+
+// EquivocationReport (type 60): len1 | header1 | typed signature 1 | len2 | header2 | typed signature 2.
 std::vector<uint8_t> TransactionUtil::GetEquivocationReportBodyBytes(const std::vector<uint8_t>& header1, const std::vector<uint8_t>& signature1,
                                                                      const std::vector<uint8_t>& header2, const std::vector<uint8_t>& signature2) {
     std::vector<uint8_t> b;
@@ -982,17 +1040,18 @@ Result<model::EquivocationReportTransactionBody> TransactionUtil::ParseEquivocat
     for (int i = 0; i < 2; ++i) {
         if (body_bytes.size() < off + 4) return Error{ErrorCode::ValidationError, "EquivocationReport body too short"};
         const uint32_t len = ReadUint32LE(body_bytes.data() + off); off += 4;
-        if (len == 0 || len > 4096 || body_bytes.size() < off + len + 64) return Error{ErrorCode::ValidationError, "EquivocationReport header length out of range"};
+        if (len == 0 || len > 4096 || body_bytes.size() < off + len) return Error{ErrorCode::ValidationError, "EquivocationReport header length out of range"};
         auto& h = i == 0 ? body.header1 : body.header2;
         auto& s = i == 0 ? body.signature1 : body.signature2;
         h.assign(body_bytes.begin() + off, body_bytes.begin() + off + len); off += len;
-        s.assign(body_bytes.begin() + off, body_bytes.begin() + off + 64); off += 64;
+        if (!TakeTypedSignature(body_bytes, off, s))
+            return Error{ErrorCode::ValidationError, "EquivocationReport: a header is not followed by a typed node signature"};
     }
     if (off != body_bytes.size()) return Error{ErrorCode::ValidationError, "EquivocationReport: trailing bytes"};
     return body;
 }
 
-// SpineEquivocationReport (type 62): spine_height(4) | node key(32) | len(4) | header | spine signature(64) | statement signature(64).
+// SpineEquivocationReport (type 62): spine_height(4) | node key(32) | len(4) | header | typed spine signature | typed statement signature. The node by its key hash.
 std::vector<uint8_t> TransactionUtil::GetSpineEquivocationReportBodyBytes(const model::SpineEquivocationReportTransactionBody& body) {
     std::vector<uint8_t> b;
     WriteUint32LE(b, body.spine_height);
@@ -1012,11 +1071,10 @@ Result<model::SpineEquivocationReportTransactionBody> TransactionUtil::ParseSpin
     body.node_public_key.assign(body_bytes.begin() + off, body_bytes.begin() + off + 32); off += 32;
     const uint32_t len = ReadUint32LE(body_bytes.data() + off); off += 4;
     if (len == 0 || len > 4096) return Error{ErrorCode::ValidationError, "SpineEquivocationReport header length out of range"};
-    if (body_bytes.size() != off + len + 64 + 64)
-        return Error{ErrorCode::ValidationError, "SpineEquivocationReport: the body must be the header and two 64-byte signatures, nothing more"};
+    if (body_bytes.size() < off + len) return Error{ErrorCode::ValidationError, "SpineEquivocationReport body too short"};
     body.header.assign(body_bytes.begin() + off, body_bytes.begin() + off + len); off += len;
-    body.spine_signature.assign(body_bytes.begin() + off, body_bytes.begin() + off + 64); off += 64;
-    body.statement_signature.assign(body_bytes.begin() + off, body_bytes.begin() + off + 64);
+    if (!TakeTypedSignature(body_bytes, off, body.spine_signature) || !TakeTypedSignature(body_bytes, off, body.statement_signature) || off != body_bytes.size())
+        return Error{ErrorCode::ValidationError, "SpineEquivocationReport: the body must be the header and two typed node signatures, nothing more"};
     return body;
 }
 
@@ -1027,7 +1085,7 @@ Result<model::UpdateNodeRegistrationTransactionBody> TransactionUtil::ParseUpdat
     model::UpdateNodeRegistrationTransactionBody body;
     size_t offset = 0;
 
-    // Minimum size: NodePublicKey (32) + LockedBalance (8) = 40 bytes
+    // Minimum size: key hash (32) + LockedBalance (8) = 40 bytes, before the new key's type byte
     if (body_bytes.size() < NODE_PUBLIC_KEY_SIZE + BALANCE_SIZE) {
         return Error{ErrorCode::ValidationError, "UpdateNodeRegistration body too short"};
     }
@@ -1041,24 +1099,25 @@ Result<model::UpdateNodeRegistrationTransactionBody> TransactionUtil::ParseUpdat
     body.locked_balance = static_cast<int64_t>(ReadUint64LE(body_bytes.data() + offset));
     offset += BALANCE_SIZE;
 
-    // 3. Parse ProofOfOwnership, then (rule node_key_rotation, 20 F4) an optional new node key of 32
-    // bytes after it. The proof's length is fixed by the account type at its head, so the split is
-    // unambiguous; a trailing length that is neither 0 nor 32 is refused.
-    if (body_bytes.size() > offset) {
-        const size_t rest = body_bytes.size() - offset;
-        size_t poown_len = rest;
-        if (rest >= ACCOUNT_TYPE_SIZE + 64) {
-            const int32_t account_type = ReadInt32LE(body_bytes.data() + offset);
-            if (GetAccountPublicKeyLength(account_type) > 0) {
-                const size_t full = GetProofOfOwnershipMessageSize(account_type) + 64;
-                if (rest == full + NODE_PUBLIC_KEY_SIZE) poown_len = full;
-                else if (rest > full)
-                    return Error{ErrorCode::ValidationError, "UpdateNodeRegistration: trailing bytes after the proof are not a 32-byte node key"};
-            }
-        }
-        body.proof_of_ownership.assign(body_bytes.begin() + offset, body_bytes.begin() + offset + poown_len);
-        if (poown_len < rest) body.new_node_public_key.assign(body_bytes.begin() + offset + poown_len, body_bytes.end());
+    // Rule node_raise_by_owner: a body that ends here is the owner's raise. The parser knows no height: below the rule the
+    // validator and the executor refuse it (OwnerRaiseTooEarly).
+    if (offset == body_bytes.size()) {
+        body.raise_by_owner = true;
+        return body;
     }
+
+    // 3. The new key's type byte: 0 for none, else the key follows it
+    if (body_bytes[offset] == 0) {
+        ++offset;
+    } else {
+        auto key = TakeTypedNodeKey(body_bytes, offset, "UpdateNodeRegistration: the new node key");
+        if (key.IsErr()) return Error{key.GetError()};
+        body.new_typed_node_key = key.Value().Typed();
+        body.new_node_public_key = HashOf(key.Value());
+    }
+
+    // 4. The proof takes the rest; its parser refuses any other length
+    body.proof_of_ownership.assign(body_bytes.begin() + offset, body_bytes.end());
 
     return body;
 }
@@ -1152,13 +1211,27 @@ std::vector<uint8_t> TransactionUtil::GetApprovalEscrowBodyBytes(
     return buffer;
 }
 
+std::vector<uint8_t> TransactionUtil::GetApprovalEscrowBodyBytes(
+    model::EscrowApproval approval,
+    const std::vector<uint8_t>& escrowed_transaction_hash,
+    uint32_t effect_bytes, uint16_t effect_actions) {
+    std::vector<uint8_t> buffer = GetApprovalEscrowBodyBytes(approval, escrowed_transaction_hash);
+    WriteUint32LE(buffer, effect_bytes);
+    buffer.push_back(static_cast<uint8_t>(effect_actions & 0xff));
+    buffer.push_back(static_cast<uint8_t>(effect_actions >> 8));
+    return buffer;
+}
+
 Result<model::ApprovalEscrowTransactionBody> TransactionUtil::ParseApprovalEscrowBodyBytes(
     const std::vector<uint8_t>& body_bytes) {
 
     // Exactly approval(4) + hash(32). The pre-2026-09-08 12-byte body (approval + 8-byte id) is
     // refused outright: on this chain there is no such transaction, and a lenient parser would let
     // an 8-byte id ride in with 24 bytes of padding and skip the hash comparison.
-    if (body_bytes.size() != APPROVAL_ESCROW_BODY_SIZE) {
+    // Rule escrow_every_kind: or approval(4) + hash(32) + effect_bytes(u32) + effect_actions(u16), the size of the
+    // effect an approval of an escrow on a Deferred kind applies. The parser reads both forms; the validator refuses the
+    // 42-byte one below the rule and on anything but an approval, at the height of the block that judges it.
+    if (body_bytes.size() != APPROVAL_ESCROW_BODY_SIZE && body_bytes.size() != APPROVAL_ESCROW_STATED_BODY_SIZE) {
         return Error{ErrorCode::ValidationError,
                      "ApprovalEscrow body must be exactly 36 bytes (approval + escrowed tx hash), got " +
                          std::to_string(body_bytes.size())};
@@ -1173,7 +1246,27 @@ Result<model::ApprovalEscrowTransactionBody> TransactionUtil::ParseApprovalEscro
     // The escrow row is keyed by the transaction id, which is the first 8 bytes of the hash.
     body.transaction_id = GetTransactionID(body.transaction_hash);
 
+    if (body_bytes.size() == APPROVAL_ESCROW_STATED_BODY_SIZE) {
+        body.stated = true;
+        body.effect_bytes = ReadUint32LE(body_bytes.data() + APPROVAL_ESCROW_BODY_SIZE);
+        body.effect_actions = static_cast<uint16_t>(body_bytes[APPROVAL_ESCROW_BODY_SIZE + 4] |
+                                                    (static_cast<uint16_t>(body_bytes[APPROVAL_ESCROW_BODY_SIZE + 5]) << 8));
+    }
+
     return body;
+}
+
+bool TransactionUtil::StatedEffect(const model::Transaction& tx, uint32_t& effect_bytes, uint16_t& effect_actions) {
+    effect_bytes = 0;
+    effect_actions = 0;
+    if (tx.transaction_type != TransactionType::ApprovalEscrow ||
+        tx.transaction_body_bytes.size() != APPROVAL_ESCROW_STATED_BODY_SIZE)
+        return false;
+    auto body = ParseApprovalEscrowBodyBytes(tx.transaction_body_bytes);
+    if (body.IsErr() || !body.Value().stated) return false;
+    effect_bytes = body.Value().effect_bytes;
+    effect_actions = body.Value().effect_actions;
+    return true;
 }
 
 // ============================================================================
@@ -1660,9 +1753,8 @@ Result<model::FeeVoteCommitTransactionBody> TransactionUtil::ParseFeeVoteCommitB
 
 // ============================================================================
 // FeeVoteReveal body serialization
-// Go: common/transaction/feeVoteReveal.go
-// Body format: FeeVoteInfo (44 bytes) + VoterSignature (64 bytes) = 108 bytes
-// FeeVoteInfo = RecentBlockHash(32) + RecentBlockHeight(4) + FeeVote(8)
+// Body = FeeVoteInfo, 44 bytes: RecentBlockHash(32) + RecentBlockHeight(4) + FeeVote(8). The vote is signed by the
+// transaction's own signature, which covers the body (0.7.2: no second signature inside).
 // ============================================================================
 
 std::vector<uint8_t> TransactionUtil::GetFeeVoteInfoBytes(const model::FeeVoteInfo& vote_info) {
@@ -1677,65 +1769,18 @@ std::vector<uint8_t> TransactionUtil::GetFeeVoteInfoBytes(const model::FeeVoteIn
     return buffer;
 }
 
-std::vector<uint8_t> TransactionUtil::GetFeeVoteRevealBodyBytes(
-    const model::FeeVoteInfo& vote_info,
-    const std::vector<uint8_t>& voter_signature) {
-
-    // FeeVoteInfo (44 bytes) — exactly the bytes the voter_signature is over.
-    std::vector<uint8_t> buffer = GetFeeVoteInfoBytes(vote_info);
-    buffer.reserve(44 + 4 + voter_signature.size());
-
-    // VoterSignature: LENGTH-PREFIXED (uint32 LE length, then the bytes) — matches Go
-    // (feeVoteReveal.go GetBodyBytes writes ConvertUint32ToBytes(len(VoterSignature)) then
-    // the sig) and the executor's ParseFeeVoteRevealBody. The old code wrote a bare 64-byte
-    // signature with NO length prefix, so the executor (correct, length-prefixed) misread the
-    // first 4 signature bytes as a huge sig_length -> "signature length exceeds body size" ->
-    // the block wedged. Variable length also supports non-64-byte (e.g. secp256k1) signatures.
-    WriteUint32LE(buffer, static_cast<uint32_t>(voter_signature.size()));
-    buffer.insert(buffer.end(), voter_signature.begin(), voter_signature.end());
-
-    return buffer;
-}
+std::vector<uint8_t> TransactionUtil::GetFeeVoteRevealBodyBytes(const model::FeeVoteInfo& vote_info) { return GetFeeVoteInfoBytes(vote_info); }
 
 Result<model::FeeVoteRevealTransactionBody> TransactionUtil::ParseFeeVoteRevealBodyBytes(
     const std::vector<uint8_t>& body_bytes) {
-
-    // FeeVoteInfo (44) + sig_length (4) = 48 bytes minimum, then the variable signature.
-    // (Matches Go ParseBodyBytes + the executor's ParseFeeVoteRevealBody: length-prefixed sig.)
-    constexpr size_t MIN_BODY_SIZE = BLOCK_HASH_SIZE + HEIGHT_SIZE + 8 + 4;
-    if (body_bytes.size() < MIN_BODY_SIZE) {
-        return Error{ErrorCode::ValidationError,
-            "FeeVoteReveal body too short: expected at least " + std::to_string(MIN_BODY_SIZE) +
-            " bytes, got " + std::to_string(body_bytes.size())};
-    }
-
+    constexpr size_t BODY_SIZE = BLOCK_HASH_SIZE + HEIGHT_SIZE + 8;
+    if (body_bytes.size() != BODY_SIZE)
+        return Error{ErrorCode::ValidationError, "FeeVoteReveal body must be " + std::to_string(BODY_SIZE) + " bytes (block hash, height, vote), got " +
+                                                     std::to_string(body_bytes.size())};
     model::FeeVoteRevealTransactionBody body;
-    size_t offset = 0;
-
-    // FeeVoteInfo:
-    // 1. RecentBlockHash (32 bytes)
-    body.fee_vote_info.recent_block_hash = std::vector<uint8_t>(
-        body_bytes.begin() + offset, body_bytes.begin() + offset + BLOCK_HASH_SIZE);
-    offset += BLOCK_HASH_SIZE;
-
-    // 2. RecentBlockHeight (4 bytes)
-    body.fee_vote_info.recent_block_height = ReadUint32LE(body_bytes.data() + offset);
-    offset += HEIGHT_SIZE;
-
-    // 3. FeeVote (8 bytes)
-    body.fee_vote_info.fee_vote = ReadInt64LE(body_bytes.data() + offset);
-    offset += 8;
-
-    // 4. VoterSignature: uint32 LE length prefix, then that many bytes.
-    uint32_t sig_length = ReadUint32LE(body_bytes.data() + offset);
-    offset += 4;
-    if (offset + sig_length > body_bytes.size()) {
-        return Error{ErrorCode::ValidationError,
-            "FeeVoteReveal: signature length exceeds body size"};
-    }
-    body.voter_signature = std::vector<uint8_t>(
-        body_bytes.begin() + offset, body_bytes.begin() + offset + sig_length);
-
+    body.fee_vote_info.recent_block_hash.assign(body_bytes.begin(), body_bytes.begin() + BLOCK_HASH_SIZE);
+    body.fee_vote_info.recent_block_height = ReadUint32LE(body_bytes.data() + BLOCK_HASH_SIZE);
+    body.fee_vote_info.fee_vote = ReadInt64LE(body_bytes.data() + BLOCK_HASH_SIZE + HEIGHT_SIZE);
     return body;
 }
 
@@ -1746,4 +1791,9 @@ int64_t zoobc::util::TransactionUtil::ExpiryWindow(const zoobc::model::Transacti
     if (tx.version >= TX_VERSION_EXPIRY && tx.expiry > 0)
         return std::min<int64_t>(static_cast<int64_t>(tx.expiry), zoobc::constants::TRANSACTION_EXPIRY_CAP);
     return zoobc::constants::TRANSACTION_EXPIRATION_OFFSET;
+}
+
+int64_t zoobc::util::TransactionUtil::LastSecond(const zoobc::model::Transaction& tx) {
+    int64_t end = 0;
+    return CheckedAddInt64(tx.timestamp, ExpiryWindow(tx), end) ? end : std::numeric_limits<int64_t>::max();
 }

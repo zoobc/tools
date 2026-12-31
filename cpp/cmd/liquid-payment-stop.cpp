@@ -6,6 +6,7 @@
 using namespace txc;
 
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
     ToolConfig config;
     config.name = "ZooBC Liquid Payment Stop Tool";
     config.description = "Stop/complete a pending liquid payment, distributing funds pro-rata.";
@@ -25,7 +26,7 @@ int main(int argc, char* argv[]) {
 
     try {
         auto sender_kp = derive_zbc_keypair(params.values[0]);
-        if (!sender_kp.IsOk()) { emit_error(sender_kp.GetError().ToString()); return 1; }
+        if (!sender_kp.IsOk()) { return fail(emit_error, exit_code::USAGE, sender_kp.GetError().ToString()); }
 
         int64_t transaction_id = parse_id_i64(params.values[1], "transaction_id");
 
@@ -49,5 +50,5 @@ int main(int argc, char* argv[]) {
             extra, emit_error,
             "SUCCESS: Liquid payment stop transaction submitted!");
 
-    } catch(const std::exception& e){ const int c=last_exit_code(); emit_error(e.what()); return c; }
+    } catch(const std::exception& e){ return fail(emit_error, last_exit_code() != exit_code::INTERNAL ? last_exit_code() : exit_code::USAGE, e.what()); }
 }

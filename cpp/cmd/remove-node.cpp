@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci
 
-#include "tx_common.h"
+#include "node_commands.h"
 
 using namespace txc;
 
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
     ToolConfig config;
     config.name = "ZooBC Remove Node Registration Tool";
-    config.description = "The owner's exit. A registered node stays in the registry and keeps producing for the chain's exit hold (exit_cooldown_blocks: 40,320 blocks, seven days, on mainnet and testnet), then leaves with its lock less the exit's fee (paid from the lock to the longevity pool); 10 % less if it missed a turn or was suspended during the hold, or was missing at the exit. A queued node pays 10 % at once and gets the rest after the hold.";
+    config.description = "The owner's exit. A registered node stays in the registry and keeps producing for the chain's exit hold (exit_cooldown_blocks: 40,320 blocks, seven days, on mainnet and testnet), then leaves with its lock less the exit's fee (paid from the lock to the longevity pool); 10 % less if it missed a turn or was suspended during the hold, or was missing at the exit. A queued node pays 10 % at once and gets the rest after the hold. The node comes first (its ZNK_ name will do), then the OWNER key.";
     config.tx_type = static_cast<uint32_t>(zoobc::TransactionType::RemoveNodeRegistration);
     config.params = {
-        {"Node private key",  "node_privkey",  "Node's private key (64 hex chars)",  "", true, nullptr},
-        {"Owner private key", "owner_privkey", "Owner's private key (64 hex chars)", "", true, nullptr},
+        {"Node", "node_privkey", "the node's name (ZNK_...), as zoobc-node --show-node-key prints it; its proof line or its key (@<file>, -, @env) name it too", "", true, nullptr},
+        {"Owner private key", "owner_privkey", "Owner's private key (64 hex chars), or - to read it from stdin", "", true, nullptr},
     };
 
     ParsedParams params;
@@ -20,39 +21,11 @@ int main(int argc, char* argv[]) {
     int rc = parse_params(config, argc, argv, params, [&](const std::string& msg) { emit_error(msg); });
     if (rc != 0) return rc == -1 ? 0 : rc;
     emit_error = make_emitter(params.json_output);
-
     if (!init_sodium(emit_error)) return 1;
 
     try {
-        auto node_kp = derive_zbc_keypair(params.values[0]);
-        if (!node_kp.IsOk()) { emit_error(node_kp.GetError().ToString()); return 1; }
-
-        auto owner_kp = derive_zbc_keypair(params.values[1]);
-        if (!owner_kp.IsOk()) { emit_error(owner_kp.GetError().ToString()); return 1; }
-
-        auto body_bytes = TransactionUtil::GetRemoveNodeRegistrationBodyBytes(node_kp.Value().public_key);
-
-        std::string node_addr = zoobc::crypto::ZoobcAddress::Encode(node_kp.Value().public_key, "ZNK");
-        std::string owner_addr = zoobc::crypto::ZoobcAddress::Encode(owner_kp.Value().public_key, "ZBC");
-
-        json extra = {
-            {"node_address", node_addr},
-            {"owner_address", owner_addr}
-        };
-
-        std::vector<uint8_t> empty_recipient;
-        return run_transaction(
-            params, config.tx_type,
-            owner_kp.Value().public_key,
-            empty_recipient,
-            body_bytes,
-            owner_kp.Value(),
-            KeyType::ZBC,
-            extra, emit_error,
-            "SUCCESS: Node removal transaction submitted!");
-
-    } catch (const std::exception& e) {
-        emit_error(e.what());
-        return 1;
-    }
+        auto owner = derive_zbc_keypair(params.values[1]);
+        if (owner.IsErr()) return fail(emit_error, exit_code::USAGE, owner.GetError().ToString());
+        return remove_node(params, owner.Value(), params.values[0], emit_error);
+    } catch (const std::exception& e) { return fail(emit_error, exit_code::USAGE, e.what()); }
 }

@@ -11,46 +11,46 @@
 // nothing, and a vote counts only in the cycle it is cast in. Internally every vote is an attestation of
 // the event id "ZBCGOV1:<parameter>:<value>".
 //
-// Signed by the NODE's private key, not the owner's: the sender must be the node attester account
-// (00000000 + node_public_key), which is exactly what the ZBC key path already produces. The vote is
-// FEE-EXEMPT (the node account holds no balance and never needs one), so the fee defaults to 0.
+// Signed with the NODE's key, not the owner's: the sender is the node's own account (address type 17), which holds no
+// balance and pays nothing. A vote cast with a key the node has since replaced no longer counts.
+//
+// The key: @<node.conf or key file>, ZBC_NODE_KEY or ZBC_KEY (the wallet's page names the second), standard input or JSON.
 //
 // GET /api/v1/governance/params shows each price's range a vote counts within, the votes of the cycle so
 // far and the value the count would give now; /api/v1/governance/proposals lists every counted seat's vote.
-#include "tx_common.h"
+#include "node_commands.h"
+
 using namespace txc;
 
-static void putU32(std::vector<uint8_t>& b, uint32_t v){ for(int i=0;i<4;i++){ b.push_back((uint8_t)(v&0xff)); v>>=8; } }
-static void putU64(std::vector<uint8_t>& b, int64_t v){ for(int i=0;i<8;i++){ b.push_back((uint8_t)(v&0xff)); v>>=8; } }
-
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
     ToolConfig config;
     config.name = "ZooBC Governance — Vote on a consensus parameter";
     config.description = "Declare the value this node wants for a governable parameter (counted at the snapshot cycle's end: the average over the counted registry nodes, each vote within +20 % / half of today's value).";
     config.tx_type = static_cast<uint32_t>(zoobc::TransactionType::SetConsensusParam);
-    config.has_recipient = false;
     config.params = {
-        {"Node private key","node_privkey","the NODE's private key (64 hex) — not the owner's","",true,nullptr},
-        {"Parameter","parameter","governable parameter name (see /api/v1/governance/params)","",true,nullptr},
-        {"Value","value","the value this node votes for (int64, raw units)","",true,nullptr},
+        {"Node key", "node_privkey", "the node's key: @<file> (node.conf or a key file), @env (ZBC_NODE_KEY or ZBC_KEY), or - (ZBC_KEY, else from stdin): its text ed25519:<64 hex> or ml-dsa-44:<64 hex>; never the text itself", "", true, nullptr},
+        {"Parameter", "parameter", "governable parameter name (see /api/v1/governance/params)", "", true, nullptr},
+        {"Value", "value", "the value this node votes for (int64, raw units)", "", true, nullptr},
     };
-    ParsedParams params; auto emit_error=make_emitter(params.json_output);
-    // Fee-exempt: default to 0 rather than the usual tool default, so an operator does not have to
-    // know to pass it. A non-zero fee would just be burned from an account that has no balance.
-    params.fee = 0;
-    int rc=parse_params(config,argc,argv,params,[&](const std::string& m){emit_error(m);}); if(rc!=0) return rc==-1?0:rc;
-    emit_error=make_emitter(params.json_output); if(!init_sodium(emit_error)) return 1;
+
+    ParsedParams params;
+    auto emit_error = make_emitter(params.json_output);
+    int rc = parse_params(config, argc, argv, params, [&](const std::string& msg) { emit_error(msg); });
+    if (rc != 0) return rc == -1 ? 0 : rc;
+    emit_error = make_emitter(params.json_output);
+    if (!init_sodium(emit_error)) return 1;
+
     try {
-        auto kp=derive_zbc_keypair(params.values[0]); if(!kp.IsOk()){emit_error(kp.GetError().ToString());return 1;}
-        const std::string name=params.values[1];
-        if(name.empty()||name.size()>128){ emit_error("parameter name must be 1..128 characters"); return 1; }
-        int64_t value=whole_param(params.values, 2);
+        const std::string& name = params.values[1];
+        if (name.empty() || name.size() > 128) return fail(emit_error, exit_code::USAGE, "parameter name must be 1..128 characters");
+        const int64_t value = whole_param(params.values, 2);
         std::vector<uint8_t> body;
-        putU32(body,(uint32_t)name.size());
+        TransactionUtil::WriteUint32LE(body, static_cast<uint32_t>(name.size()));
         body.insert(body.end(), name.begin(), name.end());
-        putU64(body,value);
-        json extra={{"parameter",name},{"value",value},
-                    {"event_id","ZBCGOV1:"+name+":"+std::to_string(value)}};
-        return run_transaction(params,config.tx_type,kp.Value().public_key,std::vector<uint8_t>{},body,kp.Value(),KeyType::ZBC,extra,emit_error,"SUCCESS: Governance vote cast!");
-    } catch(const std::exception& e){ emit_error(e.what()); return 1; }
+        TransactionUtil::WriteUint64LE(body, static_cast<uint64_t>(value));
+        return run_node_duty(params, config.tx_type, params.values[0], "node_privkey", body,
+                             {{"parameter", name}, {"value", value}, {"event_id", "ZBCGOV1:" + name + ":" + std::to_string(value)}}, emit_error,
+                             "SUCCESS: Governance vote cast!");
+    } catch (const std::exception& e) { return fail(emit_error, exit_code::USAGE, e.what()); }
 }

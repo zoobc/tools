@@ -25,13 +25,16 @@
 // signed by its sender, who pays the outer fee. Its body carries the participants + threshold +
 // nonce (the multisig address is re-derived from them, never taken from the caller), the unsigned
 // inner transaction, and a map participant -> signature. A signature counts only when the signer is
-// a listed participant AND it verifies against SHA3-256("ZBC-TX" ‖ genesis ‖ inner bytes). With
+// a listed participant AND it verifies against the participant digest
+// SHA3-256("ZBC-MSIG" ‖ genesis ‖ multisig address ‖ inner bytes) (rule multisig_participant_tag). With
 // the threshold met the inner transaction executes in the same block, from the multisig account.
 // Nothing requires the participants to be online together or to sign in the same transaction.
 //
 // File formats: see docs/MULTISIG_OFFLINE.md.
 
 #include "tx_common.h"
+#include "airgap.h"   // airgap::decode_body: the node's own reading of a body, shown before signing
+#include "zoobc/common/file_write.h"
 #include "zoobc/transaction/multisignature_service.h"
 #include "zoobc/crypto/hash.h"
 #include "zoobc/crypto/signature.h"
@@ -62,8 +65,31 @@ const std::map<uint32_t, std::string>& supported_inner_types() {
         {static_cast<uint32_t>(zoobc::TransactionType::NodeRegistrationUpdate), "NodeRegistrationUpdate"},
         {static_cast<uint32_t>(zoobc::TransactionType::RemoveNodeRegistration), "RemoveNodeRegistration"},
         {static_cast<uint32_t>(zoobc::TransactionType::ClaimNodeRegistration), "ClaimNodeRegistration"},
+        // the release authority's, when it is a multisig account (rule multisig_release_inner)
+        {static_cast<uint32_t>(zoobc::TransactionType::RegisterRelease), "RegisterRelease"},
+        {static_cast<uint32_t>(zoobc::TransactionType::ReleaseAuthorityPropose), "ReleaseAuthorityPropose"},
+        {static_cast<uint32_t>(zoobc::TransactionType::ReleaseAuthorityAccept), "ReleaseAuthorityAccept"},
+        {static_cast<uint32_t>(zoobc::TransactionType::RevokeRelease), "RevokeRelease"},
     };
     return m;
+}
+
+// Why the body cannot be shown whole: it does not read as its type, or bytes are left after it. Empty when it can.
+std::string unreadable_body(uint32_t type, const std::vector<uint8_t>& body) {
+    const json b = airgap::decode_body(type, body);
+    if (b.contains("not_decoded")) return b["not_decoded"].get<std::string>();
+    if (b.contains("trailing_bytes_hex")) return "bytes are left after the body: " + b["trailing_bytes_hex"].get<std::string>();
+    return "";
+}
+
+// Said when no --inner-fee or --fee was given and no node was asked its price, for a transaction long enough to cost more.
+void say_fee_assumed(int64_t fee, uint32_t type, size_t body_bytes, size_t message_bytes, const char* option, const char* why_now) {
+    if (body_bytes + message_bytes <= kLongTransactionBytes) return;
+    std::ostringstream zbc;
+    zbc << static_cast<double>(fee) / static_cast<double>(ATOMIC_PER_ZBC);
+    std::cerr << "fee: none was given, so " << fee << " atomic units (" << zbc.str() << " ZBC) is assumed. This transaction can cost more: ask a node GET "
+                 "/api/v1/blockchain/estimate-fee?type=" << type << "&body_length=" << body_bytes << "&message_length=" << message_bytes
+              << " and give it with " << option << " <n>." << why_now << std::endl;
 }
 
 std::string supported_types_text() {
@@ -132,10 +158,7 @@ json read_json_file(const std::string& path, const std::string& what) {
     return j;
 }
 void write_json_file(const std::string& path, const json& j) {
-    std::ofstream f(path, std::ios::trunc);
-    if (!f) refuse(exit_code::USAGE, "cannot write " + path);
-    f << j.dump(2) << "\n";
-    if (!f) refuse(exit_code::INTERNAL, "failed writing " + path);
+    if (!zoobc::WriteFileWhole(path, j.dump(2) + "\n", true)) refuse(exit_code::USAGE, "cannot write " + path);
 }
 std::string jstr(const json& j, const char* key, const std::string& what) {
     if (!j.contains(key) || !j.at(key).is_string()) refuse(exit_code::USAGE, what + ": field '" + key + "' missing");
@@ -168,7 +191,7 @@ const std::set<std::string>& value_options() {
         "--participants", "--participant", "--threshold", "--nonce", "--to", "--amount", "--type",
         "--body-hex", "--recipient", "--inner-fee", "--message", "--timestamp", "--genesis-hash",
         "--genesis", "--api", "--out", "--key-file", "--key", "--key-type", "--submitter-key-file",
-        "--submitter-key", "--fee", "--timeout", "--timeout-seconds"};
+        "--submitter-key", "--fee", "--timeout", "--timeout-seconds", "--rule"};
     return s;
 }
 
@@ -204,12 +227,13 @@ void print_usage() {
 R"(zbc-multisig-offline: N-of-M ZooBC multisig where each participant signs on their own machine
 
 Usage:
-  zbc-multisig-offline address  [--key-file F] [--key-type zbc|eth|btc]
+  zbc-multisig-offline address  [--key-file F] [--key-type zbc|eth|btc|quantum]
   zbc-multisig-offline prepare  --participants A,B,C --threshold N [--nonce N]
                                 (--to ADDR --amount ATOMIC | --type N --body-hex HEX [--recipient ADDR])
                                 [--inner-fee ATOMIC] [--message TEXT] [--timestamp S]
-                                (--genesis-hash HEX | --api URL) --out PACKAGE.json
-  zbc-multisig-offline sign     PACKAGE.json [--key-file F] [--key-type zbc|eth|btc]
+                                (--genesis-hash HEX --rule multisig_participant_tag=on|off | --api URL)
+                                --out PACKAGE.json
+  zbc-multisig-offline sign     PACKAGE.json [--key-file F] [--key-type zbc|eth|btc|quantum]
                                 [--genesis-hash HEX] [--yes] --out SIGNATURE.json
   zbc-multisig-offline combine  PACKAGE.json SIGNATURE.json... [--submitter-key-file F]
                                 [--fee ATOMIC] [--timestamp S] --out SIGNED.json
@@ -223,13 +247,22 @@ Keys (64-hex secret seed; never pass one on the command line on a shared machine
   ZBC_KEY                 the seed, when no --key-file / --key is given
   --key HEX               the seed in argv (visible in `ps`; tests only)
   --key-type T            zbc (ed25519, default), eth (secp256k1, 0x address), btc (secp256k1,
-                          P2PKH 1... / P2WPKH bc1q... address)
+                          P2PKH 1... / P2WPKH bc1q... address), quantum (ZBQ_..., ed25519 and ml-dsa-44)
   combine: --submitter-key-file / --submitter-key / ZBC_KEY = the ZBC account that signs the
-           outer transaction and pays its fee (--fee, default 5000000 = 0.05 ZBC).
+           outer transaction and pays its fee (--fee, default 5000000 = 0.05 ZBC; no node is asked:
+           a long package may need more, and combine says so).
 
 Options:
   --genesis-hash HEX      the chain to bind to (prepare: instead of asking --api; sign: refuse a
-                          package for any other chain)
+                          package for any other chain; a package for a chain these tools do not know,
+                          built in or in ZBC_KNOWN_CHAINS, is signed only when its chain is named here,
+                          never by --yes alone)
+  --rule multisig_participant_tag=on|off
+                          prepare: what the participants sign at the block the multisig goes into: on = the
+                          participant digest (the rule is active there), off = the ordinary transaction digest
+                          of the inner bytes. With --api the node says it (a contradicting --rule is refused);
+                          with --genesis-hash it must be stated: nothing is guessed. The package records it
+                          (digest_form) and every later step checks the digest against it.
   --api URL               node API (default: $ZBC_API, else http://localhost:8080)
   --timeout S             HTTP bound in seconds (default: $ZBC_TIMEOUT, else 20)
   --yes                   sign without the interactive confirmation (required when stdin is not a
@@ -246,7 +279,7 @@ tampered package).
 // Keys
 // ---------------------------------------------------------------------------------------------
 
-enum class KeyKind { ZBC, ETH, BTC };
+enum class KeyKind { ZBC, ETH, BTC, QUANTUM };
 
 struct Key {
     KeyKind kind = KeyKind::ZBC;
@@ -264,7 +297,8 @@ KeyKind parse_key_kind(const std::string& s) {
     if (t.empty() || t == "zbc" || t == "ed25519") return KeyKind::ZBC;
     if (t == "eth" || t == "ethereum") return KeyKind::ETH;
     if (t == "btc" || t == "bitcoin") return KeyKind::BTC;
-    refuse(exit_code::USAGE, "--key-type must be zbc, eth or btc");
+    if (t == "quantum") return KeyKind::QUANTUM;
+    refuse(exit_code::USAGE, "--key-type must be zbc, eth, btc or quantum");
 }
 
 std::vector<uint8_t> with_type(int32_t type, const std::vector<uint8_t>& payload) {
@@ -325,6 +359,13 @@ Key load_key(const std::string& seed_hex, KeyKind kind) {
         k.account = with_type(TU::ACCOUNT_TYPE_ETH, a20);
         k.display = zoobc::crypto::EthereumSignature::ToChecksumAddress(a20);
         k.kind_label = "eth (secp256k1)";
+    } else if (kind == KeyKind::QUANTUM) {
+        auto q = zbcsign::FromSecret(zbcsign::Kind::QUANTUM, k.seed);
+        if (!q.IsOk()) refuse(exit_code::USAGE, "invalid quantum key: " + q.GetError().ToString());
+        k.pubkey = q.Value().public_key;
+        k.account = q.Value().account;
+        k.display = q.Value().address;
+        k.kind_label = "quantum (ed25519 and ml-dsa-44)";
     } else {
         zoobc::crypto::BitcoinSignature btc;
         auto pk = btc.GetPublicKeyFromPrivateKey(k.seed);
@@ -351,6 +392,14 @@ std::vector<uint8_t> sign_digest(const Key& k, const std::vector<uint8_t>& diges
     if (k.kind == KeyKind::ETH) {
         zoobc::crypto::EthereumSignature eth;   // applies Keccak-256 itself, as the node's recovery does
         auto s = eth.Sign(k.seed, digest);
+        if (!s.IsOk()) refuse(exit_code::INTERNAL, "signing failed: " + s.GetError().ToString());
+        return s.Value();
+    }
+    if (k.kind == KeyKind::QUANTUM) {
+        zbcsign::Key q;
+        q.kind = zbcsign::Kind::QUANTUM;
+        q.secret = k.seed;
+        auto s = zbcsign::SignDigest(q, digest);
         if (!s.IsOk()) refuse(exit_code::INTERNAL, "signing failed: " + s.GetError().ToString());
         return s.Value();
     }
@@ -384,7 +433,7 @@ struct Participant {
 };
 
 Participant parse_participant(const std::string& text) {
-    auto r = parse_address(trim(text));
+    auto r = parse_address(trim(text), "", AccountUse::Participates);
     if (!r.IsOk()) refuse(exit_code::USAGE, "invalid participant address '" + text + "': " + r.GetError().ToString());
     Participant p;
     p.account = r.Value().address;
@@ -415,7 +464,8 @@ struct Package {
     std::vector<uint8_t> genesis;
     std::vector<uint8_t> inner_bytes;
     std::vector<uint8_t> inner_hash;          // SHA3-256(inner) — the key signatures are stored under
-    std::vector<uint8_t> digest;              // SHA3-256("ZBC-TX" ‖ genesis ‖ inner) — what is signed
+    std::vector<uint8_t> digest;              // what is signed: the participant or the transaction digest (digest_form)
+    bool participant_form = true;             // digest_form "participant" (rule multisig_participant_tag) or "transaction"
     zoobc::model::Transaction inner;
     json details;                             // recomputed from the bytes
 };
@@ -424,7 +474,7 @@ std::string display_account(const std::vector<uint8_t>& account, const std::stri
     if (account.size() == 36 && read_u32le(account) == static_cast<uint32_t>(TU::ACCOUNT_TYPE_ZBC))
         return zoobc::crypto::ZoobcAddress::Encode(std::vector<uint8_t>(account.begin() + 4, account.end()), "ZBC");
     if (!hint.empty() && printable_ascii(hint)) {   // the hint is the package's text: shown only if it is plain
-        auto r = parse_address(hint);
+        auto r = parse_address(hint, "", AccountUse::Names);
         if (r.IsOk() && r.Value().address == account) return hint;
     }
     return bytes_to_hex(account);
@@ -451,6 +501,20 @@ json describe_inner(const zoobc::model::Transaction& tx, const std::string& reci
         d["amount_zbc"] = zbc_amount(amount);
     }
     if (!tx.message.empty()) d["message"] = std::string(tx.message.begin(), tx.message.end());
+    // The rest of the inner envelope: whatever moves value or names a party is shown and compared like the body. An
+    // escrow on the inner SendZBC holds amount + commission from the multisig account and pays the commission to its
+    // approver (rule multisig_inner_escrow); a survival deposit is paid by the multisig account too.
+    if (tx.escrow) {
+        const auto& e = *tx.escrow;
+        json ej = {{"approver_account_hex", bytes_to_hex(e.approver_address)}, {"commission", e.commission}, {"timeout", e.timeout}};
+        if (!e.instruction.empty()) ej["instruction"] = e.instruction;
+        if (e.multi_party) ej["escrow_request_id"] = e.escrow_request_id;
+        d["escrow"] = ej;
+    }
+    if (tx.survival != 0) d["survival"] = tx.survival;
+    // How long it may be used, in the words zbc-cli sign-tx uses; the same as a Unix time where there is one.
+    d["inner_valid_until"] = airgap::inner_valid_until(tx);
+    if (const auto end = airgap::inner_end_time(tx)) d["valid_until"] = *end;
     return d;
 }
 
@@ -509,17 +573,32 @@ Package load_package(const std::string& path) {
         refuse(exit_code::VERIFY_FAILED, what + ": inner transaction type " + std::to_string(static_cast<uint32_t>(p.inner.transaction_type)) +
                                           " cannot execute inside a multisig (supported: " + supported_types_text() + ")");
     p.inner_hash = zoobc::crypto::Hash::SHA3_256(p.inner_bytes).Value();
-    auto dg = TU::SigningDigest(p.inner_bytes, p.genesis);
+    // What the chain counts at the block the multisig goes into, as the package says (digest_form, decided at prepare):
+    // from rule multisig_participant_tag the participant digest, before it the ordinary transaction digest. A package
+    // without the field was made when the tool knew the participant digest only.
+    const std::string form = p.doc.value("digest_form", std::string("participant"));
+    if (form != "participant" && form != "transaction")
+        refuse(exit_code::VERIFY_FAILED, what + ": digest_form must be \"participant\" or \"transaction\", got \"" + form + "\"");
+    p.participant_form = form == "participant";
+    auto dg = p.participant_form ? MS::ParticipantDigest(p.inner_bytes, p.multisig_hash, p.genesis)
+                                 : TU::SigningDigest(p.inner_bytes, p.genesis);
     if (!dg.IsOk()) refuse(exit_code::INTERNAL, dg.GetError().ToString());
     p.digest = dg.Value();
     if (lower(jstr(p.doc, "inner_transaction_hash", what)) != bytes_to_hex(p.inner_hash))
         refuse(exit_code::VERIFY_FAILED, what + ": inner_transaction_hash does not match the inner bytes (tampered package)");
     if (lower(jstr(p.doc, "digest", what)) != bytes_to_hex(p.digest))
-        refuse(exit_code::VERIFY_FAILED, what + ": digest does not match SHA3-256(\"ZBC-TX\" | genesis | inner bytes) (tampered package)");
+        refuse(exit_code::VERIFY_FAILED, what + ": digest does not match " +
+                                         (p.participant_form ? "SHA3-256(\"ZBC-MSIG\" | genesis | multisig address | inner bytes)"
+                                                             : "SHA3-256(\"ZBC-TX\" | genesis | inner bytes)") + " (tampered package)");
 
     const json& stated = p.doc.at("details");
     p.details = describe_inner(p.inner, stated.value("recipient", ""));
-    for (const char* k : {"transaction_type", "inner_fee", "timestamp", "body_hex", "recipient_account_hex", "amount", "message"}) {
+    // Tools before 0.7.2 wrote an hour, or the stated expiry, for every inner transaction, which the chain never applies.
+    if (!stated.contains("inner_valid_until") && stated.contains("valid_until"))
+        refuse(exit_code::VERIFY_FAILED, what + ": it names a time the inner transaction is valid until as tools before 0.7.2 wrote it, which "
+                                                "is not what the chain does; prepare it again with this version");
+    for (const char* k : {"transaction_type", "inner_fee", "timestamp", "body_hex", "recipient_account_hex", "amount", "message",
+                          "escrow", "survival", "inner_valid_until", "valid_until"}) {
         const bool a = stated.contains(k), b = p.details.contains(k);
         if (a != b || (a && stated.at(k) != p.details.at(k)))
             refuse(exit_code::VERIFY_FAILED, what + ": details." + k + " does not match the inner transaction bytes (tampered package)");
@@ -531,7 +610,8 @@ Package load_package(const std::string& path) {
 
 void print_details(std::ostream& o, const Package& p) {
     const auto& d = p.details;
-    o << "  Chain (genesis):   " << bytes_to_hex(p.genesis) << "\n"
+    const std::string chain = known_chain_name(bytes_to_hex(p.genesis));
+    o << "  Chain (genesis):   " << bytes_to_hex(p.genesis) << (chain.empty() ? std::string("  (a chain these tools do not know)") : "  (" + chain + ")") << "\n"
       << "  Multisig account:  " << p.multisig_display << "  (" << p.threshold << " of "
       << p.participants.size() << ", nonce " << p.nonce << ")\n"
       << "  Participants:\n";
@@ -543,7 +623,23 @@ void print_details(std::ostream& o, const Package& p) {
     o << "  Inner fee (max):   " << d["inner_fee_zbc"].get<std::string>() << "  (paid by the multisig account)\n";
     // the inner transaction's message bytes, chosen by whoever prepared the package: escaped unless plain (H-1)
     if (d.contains("message")) o << "  Message:           " << shown(d["message"].get<std::string>()) << "\n";
-    if (!d.contains("amount")) o << "  Body (hex):        " << d["body_hex"].get<std::string>() << "\n";
+    if (d.contains("escrow")) {   // paid from the multisig account: the amount and the commission are held, the approver decides
+        const json& e = d["escrow"];
+        o << "  Escrow approver:   " << shown(display_account(p.inner.escrow->approver_address, "")) << "\n"
+          << "  Escrow commission: " << zbc_amount(e["commission"].get<int64_t>()) << "  (" << e["commission"].get<int64_t>()
+          << " atomic, paid to the approver from the multisig account)\n"
+          << "  Escrow timeout:    " << airgap::utc(e["timeout"].get<int64_t>()) << "\n";
+        if (e.contains("instruction")) o << "  Escrow instruction:" << " " << shown(e["instruction"].get<std::string>()) << "\n";
+        if (e.contains("escrow_request_id")) o << "  Escrow request:    " << e["escrow_request_id"].get<int64_t>() << "\n";
+    }
+    if (d.contains("survival")) o << "  Survival deposit:  " << zbc_amount(d["survival"].get<int64_t>()) << "  (paid by the multisig account)\n";
+    o << "  Valid until:       " << shown(d["inner_valid_until"].get<std::string>()) << "\n";
+    if (!d.contains("amount")) {   // a node registration and the like: what the body says, read the way the node reads it
+        const json b = airgap::decode_body(static_cast<uint32_t>(p.inner.transaction_type), p.inner.transaction_body_bytes);
+        if (b.contains("not_decoded")) o << "  Body (hex):        " << d["body_hex"].get<std::string>() << "  (" << shown(b["not_decoded"].get<std::string>()) << ")\n";
+        else for (const auto& [k, v] : b.items())
+            o << "  " << k << ":" << std::string(k.size() < 18 ? 18 - k.size() : 1, ' ') << shown(v.is_string() ? v.get<std::string>() : v.dump()) << "\n";
+    }
     o << "  Digest to sign:    " << bytes_to_hex(p.digest) << "\n";
 }
 
@@ -606,22 +702,41 @@ int cmd_prepare(const Args& a) {
     }
     if (type == static_cast<uint32_t>(zoobc::TransactionType::SendZBC) && recipient.empty())
         refuse(exit_code::USAGE, "a SendZBC needs a recipient");
-    const int64_t inner_fee = parse_i64(a.get("--inner-fee", std::to_string(DEFAULT_INNER_FEE)), "--inner-fee", 1);
+    if (const std::string why = unreadable_body(type, body); !why.empty())
+        refuse(exit_code::USAGE, "prepare: --body-hex is no body of " + supported_inner_types().at(type) + " (" + why + "); nothing was written");
+    int64_t inner_fee = parse_i64(a.get("--inner-fee", std::to_string(DEFAULT_INNER_FEE)), "--inner-fee", 1);
     const std::string message = a.get("--message");
-    if (message.size() > 256) refuse(exit_code::USAGE, "--message is limited to 256 bytes");
+    // The inner transaction's message is judged by the next block's rules when the completing multisig is submitted (a node
+    // refuses it while rule message_4096_bytes does not apply: 256 bytes of text), and again in the block that completes it.
+    if (message.size() > zoobc::constants::MESSAGE_MAX_BYTES)
+        refuse(exit_code::USAGE, "--message is limited to " + std::to_string(zoobc::constants::MESSAGE_MAX_BYTES) +
+                                 " bytes (256 on a chain where rule message_4096_bytes does not apply yet)");
     const int64_t ts = a.has("--timestamp") ? parse_i64(a.get("--timestamp"), "--timestamp", 1)
                                             : static_cast<int64_t>(std::time(nullptr));
 
     // The chain: from --genesis-hash (offline) or the node's /node/info.
     std::vector<uint8_t> genesis;
     std::string genesis_source;
+    // Which digest the participants sign (rule multisig_participant_tag at the block the multisig goes into): the node
+    // says it with --api; offline (--genesis-hash) it is stated with --rule; never guessed (txc::rule_form_of).
+    ParsedParams form_params;
+    for (const auto& r : a.all("--rule")) {
+        const auto eq = r.find('=');
+        const std::string name = eq == std::string::npos ? std::string() : r.substr(0, eq), state = eq == std::string::npos ? std::string() : r.substr(eq + 1);
+        if (name != "multisig_participant_tag" || (state != "on" && state != "off"))
+            refuse(exit_code::USAGE, "prepare: --rule takes multisig_participant_tag=on or multisig_participant_tag=off, got: " + r);
+        if (form_params.rule_forms.count(name)) refuse(exit_code::USAGE, "--rule multisig_participant_tag is given twice");
+        form_params.rule_forms[name] = state == "on";
+    }
     if (a.has("--genesis-hash")) {
         genesis = strict_hex(a.get("--genesis-hash"), "--genesis-hash", 32);
         genesis_source = "--genesis-hash";
+        form_params.offline = true;
     } else {
         std::string api = a.get("--api");
         if (api.empty()) if (const char* e = std::getenv("ZBC_API"); e && *e) api = e;
         if (api.empty()) api = "http://localhost:8080";
+        if (const std::string why = api_that_may_be_a_key(api); !why.empty()) refuse(exit_code::USAGE, why);
         int code = 0;
         std::string err;
         auto emit = [&](const std::string& m) { err = m; };
@@ -630,7 +745,25 @@ int cmd_prepare(const Args& a) {
             refuse(exit_code::REJECTED, "node at " + api + " does not enforce chain-bound signing (v2); multisig participants always sign the v2 digest");
         genesis = signing_context().genesis_hash;
         genesis_source = api;
+        form_params.api_url = api;
         (void)code;
+    }
+    std::string form_why;
+    const auto participant_form = rule_form_of(form_params, "multisig_participant_tag", form_why);
+    if (!participant_form) refuse(exit_code::USAGE, "prepare: " + form_why);
+
+    // Every participant signs the inner fee, so it cannot be changed afterwards: with a node and no --inner-fee the node's
+    // price is offered when it is above the default.
+    if (!a.has("--inner-fee") && form_params.offline) {
+        say_fee_assumed(inner_fee, type, body.size(), message.size(), "--inner-fee", " Every participant signs it: it cannot be changed after the first signature.");
+    } else if (!a.has("--inner-fee")) {
+        form_params.fee = inner_fee;
+        form_params.fee_option = "--inner-fee";
+        std::string why;
+        if (int rc = default_fee_by_size(form_params, type, with_type(TU::ACCOUNT_TYPE_ZBC, ms_hash), body, message.size(), 0, ts, false,
+                                         [&](const std::string& m) { why = m; }))
+            refuse(rc, "prepare: " + why);
+        inner_fee = form_params.fee;
     }
 
     std::vector<uint8_t> msg(message.begin(), message.end());
@@ -639,7 +772,7 @@ int cmd_prepare(const Args& a) {
     auto parsed = TU::ParseTransactionBytes(inner, false);
     if (!parsed.IsOk()) refuse(exit_code::USAGE, "the inner transaction does not parse: " + parsed.GetError().ToString());
     auto inner_hash = zoobc::crypto::Hash::SHA3_256(inner).Value();
-    auto digest = TU::SigningDigest(inner, genesis).Value();
+    auto digest = *participant_form ? MS::ParticipantDigest(inner, ms_hash, genesis).Value() : TU::SigningDigest(inner, genesis).Value();
 
     json participants = json::array();
     for (const auto& p : ps)
@@ -655,7 +788,9 @@ int cmd_prepare(const Args& a) {
         {"unsigned_transaction_bytes", bytes_to_hex(inner)},
         {"inner_transaction_hash", bytes_to_hex(inner_hash)},
         {"digest", bytes_to_hex(digest)},
-        {"digest_rule", "SHA3-256(\"ZBC-TX\" | genesis_hash | unsigned_transaction_bytes)"},
+        {"digest_form", *participant_form ? "participant" : "transaction"},
+        {"digest_rule", *participant_form ? "SHA3-256(\"ZBC-MSIG\" | genesis_hash | multisig_address_hex | unsigned_transaction_bytes)"
+                                          : "SHA3-256(\"ZBC-TX\" | genesis_hash | unsigned_transaction_bytes)"},
     };
     write_json_file(a.get("--out"), pkg);
     // Read it back through the same checks every signer will run.
@@ -686,6 +821,11 @@ int cmd_sign(const Args& a) {
         if (want != p.genesis)
             refuse(exit_code::VERIFY_FAILED, "the package is for chain " + bytes_to_hex(p.genesis) +
                                              ", not the chain you expect (" + bytes_to_hex(want) + "); not signing");
+    } else if (known_chain_name(bytes_to_hex(p.genesis)).empty()) {
+        // The package comes from whoever prepared it: a chain these tools do not know (built in, or added by
+        // ZBC_KNOWN_CHAINS on this computer) is signed for only when this run names it, and --yes never stands in.
+        refuse(exit_code::VERIFY_FAILED, "the package is for chain " + bytes_to_hex(p.genesis) + ", which these tools do not know (" +
+                                         known_chain_list() + "); to sign for it, name it: --genesis-hash " + bytes_to_hex(p.genesis));
     }
     const KeyKind kind = parse_key_kind(a.get("--key-type"));
     Key k = load_key(read_key_material(a, "--key-file", "--key", "participant"), kind);
@@ -706,6 +846,10 @@ int cmd_sign(const Args& a) {
     o << "ZooBC multisig signing request (" << shown(a.positional[0]) << ")\n";
     print_details(o, p);
     o << "  Signing as:        " << shown(me->display) << "  (participant " << (idx + 1) << " of " << p.participants.size() << ")\n";
+    // What the summary could not show nobody has read: such a body is signed only by a person who answers below.
+    if (const std::string why = unreadable_body(static_cast<uint32_t>(p.inner.transaction_type), p.inner.transaction_body_bytes); a.yes && !why.empty())
+        refuse(exit_code::USAGE, "sign: the body is not shown whole (" + shown(why) + "), and --yes signs only what is; nothing was signed. Check the body "
+                                 "another way, then run again without --yes");
     if (!a.yes) {
         if (!is_stdin_terminal()) refuse(exit_code::USAGE, "sign: stdin is not a terminal; review the details above and pass --yes to sign");
         std::cerr << "Sign this transaction? Type 'yes' to sign: " << std::flush;
@@ -799,6 +943,7 @@ int cmd_combine(const Args& a) {
     // Outer envelope: an ordinary transaction from the submitter, who pays the outer fee.
     Key sub = load_key(read_key_material(a, "--submitter-key-file", "--submitter-key", "submitter"), KeyKind::ZBC);
     const int64_t fee = parse_i64(a.get("--fee", "5000000"), "--fee", 1);
+    if (!a.has("--fee")) say_fee_assumed(fee, static_cast<uint32_t>(zoobc::TransactionType::MultiSignature), body_bytes.size(), 0, "--fee", "");   // no node is asked here
     const int64_t ts = a.has("--timestamp") ? parse_i64(a.get("--timestamp"), "--timestamp", 1)
                                             : static_cast<int64_t>(std::time(nullptr));
     const uint32_t type5 = static_cast<uint32_t>(zoobc::TransactionType::MultiSignature);
@@ -853,6 +998,7 @@ int cmd_submit(const Args& a) {
     std::string api = a.get("--api");
     if (api.empty()) if (const char* e = std::getenv("ZBC_API"); e && *e) api = e;
     if (api.empty()) api = "http://localhost:8080";
+    if (const std::string why = api_that_may_be_a_key(api); !why.empty()) refuse(exit_code::USAGE, why);
 
     // The node must serve the chain the signatures bind to; anything else would be refused anyway.
     std::string err;
@@ -864,14 +1010,20 @@ int cmd_submit(const Args& a) {
                "; this transaction is signed for " + genesis + ". Not submitted.");
 
     auto r = submit_transaction(api, s["payload"].dump());
-    if (!r.ok && r.http_code == 0) refuse(classify_transport_error(r.transport_error), "failed to submit: " + r.response_body);
+    if (r.ok && !answer_names(r, lower(s.value("transaction_hash", "")))) r.ok = false;
+    // Sending the same file again is always safe (the same bytes, one hash): an unknown outcome says so.
+    const std::string outcome = r.ok ? "accepted" : post_outcome(r);
+    if (!r.ok && r.http_code == 0)
+        refuse(classify_transport_error(r.transport_error), "failed to submit: " + r.response_body +
+               (outcome == "unknown" ? "; it may have reached the node: check /api/v1/transactions/<hash>/status or submit this file again" : ""));
     if (!r.ok) {
-        std::string text = r.response_body;
-        if (r.response_json.is_object() && r.response_json.contains("error") && r.response_json["error"].is_string())
-            text = r.response_json["error"].get<std::string>();
-        const int code = classify_node_error(r.http_code, text);
+        const PostVerdict verdict = judge_post(r, api);   // the one reading: only a node's own words refuse
+        const int code = verdict.code;
+        const std::string text = verdict.error + (outcome == "unknown" ? "; it may have reached a node: check /api/v1/transactions/<hash>/status or "
+                                                                         "submit this file again" : "");
         json out = {{"success", false}, {"http_code", r.http_code}, {"error", text}, {"exit_code", code},
-                    {"error_class", exit_code::name(code)}, {"api_response", r.response_json}};
+                    {"error_class", exit_code::name(code)}, {"outcome", outcome}, {"transaction_hash", s.value("transaction_hash", "")},
+                    {"api_response", r.response_json.is_discarded() ? json(r.response_body) : r.response_json}};
         if (a.json_output) std::cout << out.dump(2) << "\n";
         else std::cerr << "FAILED (" << exit_code::name(code) << "): HTTP " << r.http_code << ": " << shown(text) << "\n";
         return code;
@@ -890,6 +1042,7 @@ int cmd_submit(const Args& a) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
     bool json_output = true;
     for (int i = 1; i < argc; ++i) {
         std::string s = argv[i];
@@ -897,13 +1050,14 @@ int main(int argc, char* argv[]) {
         if (s == "--json") json_output = true;
     }
     auto emit_error = make_emitter(json_output);
+    note_typed(argc, argv);
     try {
         Args a = parse_args(argc, argv);
         if (a.help || a.command.empty() || a.command == "help") { print_usage(); return a.command.empty() && !a.help ? exit_code::USAGE : 0; }
-        if (a.has("--timeout")) {
-            http_timeout_seconds() = static_cast<int>(parse_i64(a.get("--timeout"), "--timeout", 1));
-        } else if (const char* t = std::getenv("ZBC_TIMEOUT"); t && *t) {
-            try { int v = std::stoi(t); if (v > 0) http_timeout_seconds() = v; } catch (...) {}
+        if (a.has("--timeout")) {   // else ZBC_TIMEOUT or 20: default_http_timeout
+            const int64_t t = parse_i64(a.get("--timeout"), "--timeout", 1);
+            if (t > HTTP_TIMEOUT_MOST) refuse(exit_code::USAGE, "--timeout must be at most " + std::to_string(HTTP_TIMEOUT_MOST));
+            http_timeout_seconds() = static_cast<int>(t);
         }
         if (!init_sodium(emit_error)) return exit_code::INTERNAL;
         if (a.command == "address") return cmd_address(a);

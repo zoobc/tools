@@ -4,7 +4,11 @@
 #ifndef ZOOBC_COMMON_ERROR_H
 #define ZOOBC_COMMON_ERROR_H
 
+#include <cstdint>
+#include <optional>
 #include <string>
+
+#include "zoobc/common/log_text.h"
 
 namespace zoobc {
 
@@ -38,6 +42,8 @@ enum class ErrorCode {
     NetworkTimeout       = 203,
     InvalidProtocol      = 204,
     PeerTableLimit       = 205,   // the peer table stores no more entries from that host (or at all): nothing was added
+    PeerBusy             = 206,   // a peer refuses the call for now (this node used up its calls of the peer's window): asked again later,
+                                  // it answers; it says nothing about what the peer holds
 
     // Crypto errors (300-399)
     CryptoError          = 300,
@@ -57,6 +63,10 @@ enum class ErrorCode {
     InsufficientBalance  = 407,
     DuplicateTransaction = 408,
     MempoolFull          = 409,
+    // Verdicts a caller treats differently from a plain refusal. The code says which one it is; no caller reads the message.
+    InvalidPreviousBlock    = 410,   // the block does not follow the block it was judged against: another branch
+    InvalidReceiptReference = 411,   // a receipt names another hash for one of our blocks; Error::height is that block's
+    ReceiptByRegistry       = 412,   // a receipt refused by the registry it was judged against (receiver, count, expiry)
 
     // Consensus errors (500-599)
     ConsensusError       = 500,
@@ -98,6 +108,7 @@ inline bool IsLocalFault(ErrorCode code) {
         case ErrorCode::ConnectionLost:
         case ErrorCode::NetworkTimeout:
         case ErrorCode::InvalidProtocol:
+        case ErrorCode::PeerBusy:
         case ErrorCode::MempoolFull:
             return true;
         default:
@@ -111,15 +122,27 @@ struct Error {
     std::string message;
     std::string file;
     int line;
+    std::optional<uint32_t> height;   // the block the error is about, where the code says a caller needs it
 
     Error()
         : code(ErrorCode::Success), message(""), file(""), line(0) {}
 
+    // An error's message often carries text from outside (a peer's gRPC status message, a request field) and is
+    // printed directly in many places: it is kept free of line breaks and other control bytes, and bounded
+    // (common/log_text.h), whoever prints it.
+    static constexpr size_t kMaxMessageBytes = 16 * 1024;
+
     Error(ErrorCode c, std::string msg)
-        : code(c), message(std::move(msg)), file(""), line(0) {}
+        : code(c), message(EscapeForLog(std::move(msg), kMaxMessageBytes, " more bytes")), file(""), line(0) {}
 
     Error(ErrorCode c, std::string msg, std::string f, int l)
-        : code(c), message(std::move(msg)), file(std::move(f)), line(l) {}
+        : code(c), message(EscapeForLog(std::move(msg), kMaxMessageBytes, " more bytes")), file(std::move(f)), line(l) {}
+
+    static Error AtHeight(ErrorCode c, uint32_t at, std::string msg) {
+        Error e(c, std::move(msg));
+        e.height = at;
+        return e;
+    }
 
     // Check if error represents success
     bool IsOk() const {
@@ -189,6 +212,8 @@ struct Error {
                 return "NetworkTimeout";
             case ErrorCode::InvalidProtocol:
                 return "InvalidProtocol";
+            case ErrorCode::PeerBusy:
+                return "PeerBusy";
             case ErrorCode::CryptoError:
                 return "CryptoError";
             case ErrorCode::InvalidSignature:
@@ -219,6 +244,12 @@ struct Error {
                 return "DuplicateTransaction";
             case ErrorCode::MempoolFull:
                 return "MempoolFull";
+            case ErrorCode::InvalidPreviousBlock:
+                return "InvalidPreviousBlock";
+            case ErrorCode::InvalidReceiptReference:
+                return "InvalidReceiptReference";
+            case ErrorCode::ReceiptByRegistry:
+                return "ReceiptByRegistry";
             case ErrorCode::ConsensusError:
                 return "ConsensusError";
             case ErrorCode::InvalidScore:

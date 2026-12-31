@@ -16,6 +16,7 @@ static void putU64(std::vector<uint8_t>& b, int64_t v){ for(int i=0;i<8;i++){ b.
 // in comes back: rent uses the oldest money first, the payers with money left close the record by vote
 // (CloseLongevity), and a top-up withdraws the payer's own vote (owner decision FP11).
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
     ToolConfig config;
     config.name = "ZooBC Fund Longevity Tool";
     config.description = "Attach a rent deposit to a transaction so pruning skips it. "
@@ -38,16 +39,16 @@ int main(int argc, char* argv[]) {
     int rc=parse_params(config,argc,argv,params,[&](const std::string& m){emit_error(m);}); if(rc!=0) return rc==-1?0:rc;
     emit_error=make_emitter(params.json_output); if(!init_sodium(emit_error)) return 1;
     try {
-        auto kp=derive_zbc_keypair(params.values[0]); if(!kp.IsOk()){emit_error(kp.GetError().ToString());return 1;}
+        auto kp=derive_zbc_keypair(params.values[0]); if(!kp.IsOk()){ return fail(emit_error, exit_code::USAGE, kp.GetError().ToString()); }
         // Signed, and deliberately so: transaction ids are the first 8 bytes of the hash read as a
         // little-endian int64, so half of them are negative. Parsing unsigned would reject them.
         int64_t target=parse_id_i64(params.values[1],"target_tx_id");
         int64_t amount=whole_param(params.values, 2);
-        if(target==0){emit_error("target transaction id must not be 0");return 1;}
-        if(amount<10000000){emit_error("amount is below the minimum deposit (10000000 = 0.1 ZBC)");return 1;}
+        if(target==0){ return fail(emit_error, exit_code::USAGE, "target transaction id must not be 0"); }
+        if(amount<10000000){ return fail(emit_error, exit_code::USAGE, "amount is below the minimum deposit (10000000 = 0.1 ZBC)"); }
         std::vector<uint8_t> body; putU64(body,target); putU64(body,amount);
         const std::string th=params.values.size()>3?params.values[3]:"", tb=params.values.size()>4?params.values[4]:"";
-        if(th.empty()!=tb.empty()){emit_error("give both target_height and target_bytes, or neither");return 1;}
+        if(th.empty()!=tb.empty()){ return fail(emit_error, exit_code::USAGE, "give both target_height and target_bytes, or neither"); }
         std::string qh=th, qb=tb;
         if(qh.empty()){
             // Neither given: ask the node's quote for the two numbers the executor will compare with.
@@ -55,7 +56,7 @@ int main(int argc, char* argv[]) {
             try {
                 const ApiTarget t=parse_api_url(params.api_url);
                 auto res=with_api_client(t,[&](auto& cl){ return cl.Get((t.path_prefix+"/api/v1/longevity/quote?target="+std::to_string(target)).c_str()); });
-                // A node that cannot be reached is exit 3 (4 on a timeout), like every other command, not
+                // A node that cannot be reached is exit 3 (8 on a timeout), like every other command, not
                 // 1 "internal" (overnight devnet test 2026-09-25).
                 if(!res) return fail(emit_error, classify_transport_error(res.error()),
                     "cannot read /api/v1/longevity/quote from "+params.api_url+" ("+httplib::to_string(res.error())+
@@ -67,14 +68,13 @@ int main(int argc, char* argv[]) {
                     qh=std::to_string(j.value("state_target_height",0ull));
                     qb=std::to_string(j.value("state_target_bytes",0ll));
                 }
-            } catch(const std::exception& e){ emit_error(std::string("longevity quote: ")+e.what()); return 1; }
+            } catch(const std::exception& e){ return fail(emit_error, exit_code::USAGE, std::string("longevity quote: ")+e.what()); }
         }
         if(!qh.empty()){
             // Rule longevity_stated_target: the body states the target's height and billable size,
             // and a funding whose statement does not match the target is a fee-floor no-op.
-            const unsigned long long h=std::stoull(qh); const long long n=std::stoll(qb);
-            if(h>0xFFFFFFFFull){emit_error("target_height does not fit in 32 bits");return 1;}
-            if(n<1){emit_error("target_bytes must be at least 1");return 1;}
+            const unsigned long long h=parse_whole_u64(qh,"target_height (32 bits)",0xFFFFFFFFull); const long long n=parse_whole_i64(qb,"target_bytes");
+            if(n<1){ return fail(emit_error, exit_code::USAGE, "target_bytes must be at least 1"); }
             for(int i=0;i<4;i++) body.push_back(static_cast<uint8_t>((h>>(8*i))&0xff));
             putU64(body,n);
         }
@@ -82,5 +82,5 @@ int main(int argc, char* argv[]) {
         json extra={{"sponsor_address",sender_addr},{"target_tx_id",std::to_string(target)},{"amount",amount}};
         return run_transaction(params,config.tx_type,kp.Value().public_key,std::vector<uint8_t>{},body,
                                kp.Value(),KeyType::ZBC,extra,emit_error,"SUCCESS: longevity funded!");
-    } catch(const std::exception& e){ const int c=last_exit_code(); emit_error(e.what()); return c; }
+    } catch(const std::exception& e){ return fail(emit_error, last_exit_code() != exit_code::INTERNAL ? last_exit_code() : exit_code::USAGE, e.what()); }
 }

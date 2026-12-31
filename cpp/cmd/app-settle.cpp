@@ -23,6 +23,7 @@ static void putU16(std::vector<uint8_t>& b, int v){ b.push_back(v&0xff); b.push_
 static void putU32(std::vector<uint8_t>& b, uint32_t v){ for(int i=0;i<4;i++){ b.push_back((uint8_t)(v&0xff)); v>>=8; } }
 
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
     ToolConfig config;
     config.name = "ZooBC App — Settle (state channel)";
     config.description = "Settle a 1-v-1 tic-tac-toe channel app: replay moves, sign a voucher each, submit SettleApp.";
@@ -40,16 +41,16 @@ int main(int argc, char* argv[]) {
     int rc=parse_params(config,argc,argv,params,[&](const std::string& m){emit_error(m);}); if(rc!=0) return rc==-1?0:rc;
     emit_error=make_emitter(params.json_output); if(!init_sodium(emit_error)) return 1;
     try {
-        auto sender=derive_zbc_keypair(params.values[0]); if(!sender.IsOk()){emit_error(sender.GetError().ToString());return 1;}
+        auto sender=derive_zbc_keypair(params.values[0]); if(!sender.IsOk()){ return fail(emit_error, exit_code::USAGE, sender.GetError().ToString()); }
         int64_t gid=parse_id_i64(params.values[1],"app_id");
-        auto p0=derive_zbc_keypair(params.values[2]); if(!p0.IsOk()){emit_error(p0.GetError().ToString());return 1;}
-        auto p1=derive_zbc_keypair(params.values[3]); if(!p1.IsOk()){emit_error(p1.GetError().ToString());return 1;}
-        int turn=params.values[4].empty()?0:std::stoi(params.values[4]);
-        if(turn!=0&&turn!=1){ emit_error("opening_turn must be 0 or 1"); return 1; }
+        auto p0=derive_zbc_keypair(params.values[2]); if(!p0.IsOk()){ return fail(emit_error, exit_code::USAGE, p0.GetError().ToString()); }
+        auto p1=derive_zbc_keypair(params.values[3]); if(!p1.IsOk()){ return fail(emit_error, exit_code::USAGE, p1.GetError().ToString()); }
+        int turn=params.values[4].empty()?0:static_cast<int>(parse_whole_u64(params.values[4],"opening_turn",1));
+        if(turn!=0&&turn!=1){ return fail(emit_error, exit_code::USAGE, "opening_turn must be 0 or 1"); }
 
         std::vector<int> cells;
-        { std::stringstream ss(params.values[5]); std::string t; while(std::getline(ss,t,',')){ if(!t.empty()) cells.push_back(std::stoi(t)); } }
-        if(cells.empty()){ emit_error("no moves given"); return 1; }
+        { std::stringstream ss(params.values[5]); std::string t; while(std::getline(ss,t,',')){ if(!t.empty()) cells.push_back(static_cast<int>(parse_whole_u64(t,"move cell",8))); } }
+        if(cells.empty()){ return fail(emit_error, exit_code::USAGE, "no moves given"); }
 
         // Replay tic-tac-toe (state = 9 cells; state[cell] = seat+1) and sign a voucher per move.
         std::vector<uint8_t> state(9,0);
@@ -58,7 +59,7 @@ int main(int argc, char* argv[]) {
         for(size_t k=0;k<cells.size();k++){
             int seat=(turn+(int)k)%2;
             int cell=cells[k];
-            if(cell<0||cell>8||state[cell]!=0){ emit_error("illegal move at seq "+std::to_string(k+1)+": cell "+std::to_string(cell)); return 1; }
+            if(cell<0||cell>8||state[cell]!=0){ return fail(emit_error, exit_code::USAGE, "illegal move at seq "+std::to_string(k+1)+": cell "+std::to_string(cell)); }
             std::vector<uint8_t> move={(uint8_t)cell};
             // digest = SHA3( gid(8) | seq(4) | SHA3(prev_state) | move )
             auto ph=zoobc::crypto::Hash::SHA3_256(state); if(!ph.IsOk()){emit_error("hash failed");return 1;}
@@ -82,5 +83,5 @@ int main(int argc, char* argv[]) {
 
         json extra={{"app_id",gid},{"opening_turn",turn},{"final_seq",cells.size()},{"moves",movesJson}};
         return run_transaction(params,config.tx_type,sender.Value().public_key,std::vector<uint8_t>{},body,sender.Value(),KeyType::ZBC,extra,emit_error,"SUCCESS: Settlement submitted!");
-    } catch(const std::exception& e){ const int c=last_exit_code(); emit_error(e.what()); return c; }
+    } catch(const std::exception& e){ return fail(emit_error, last_exit_code() != exit_code::INTERNAL ? last_exit_code() : exit_code::USAGE, e.what()); }
 }

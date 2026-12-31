@@ -1,15 +1,52 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci
 
+// Taken from the ZooBC node's src/transaction/multisignature_service.cpp: only what the tools call, unchanged.
 #include "zoobc/transaction/multisignature_service.h"
+
+#include <algorithm>
+#include <atomic>
+#include <iomanip>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+
+#include "zoobc/common/chain_identity.h"
+#include "zoobc/common/constants.h"
+#include "zoobc/consensus/rule_activation.h"
 #include "zoobc/crypto/hash.h"
 #include "zoobc/util/transaction_util.h"
-#include <algorithm>
-#include <iomanip>
-#include <sstream>
 
 namespace zoobc {
+
 namespace transaction {
+
+bool MultisignatureService::MayCarry(TransactionType type, uint32_t height) {
+    switch (type) {
+        case TransactionType::Empty:
+        case TransactionType::SendZBC:
+        case TransactionType::NodeRegistration:
+        case TransactionType::NodeRegistrationUpdate:
+        case TransactionType::RemoveNodeRegistration:
+        case TransactionType::ClaimNodeRegistration:
+        case TransactionType::SetSplitPolicy:
+        case TransactionType::LinkAccount:
+        case TransactionType::UnlinkAccount:
+        case TransactionType::SetMemberPermissions:
+        case TransactionType::TransferGroupControl:
+            return true;
+        case TransactionType::RegisterRelease:
+        case TransactionType::ReleaseAuthorityPropose:
+        case TransactionType::ReleaseAuthorityAccept:
+        case TransactionType::RevokeRelease:
+            return consensus::RuleClock::Active("multisig_release_inner", height);
+        default:
+            return false;
+    }
+}
 
 std::string MultisignatureService::BytesToHex(const std::vector<uint8_t>& bytes) {
     std::ostringstream ss;
@@ -75,6 +112,34 @@ std::vector<uint8_t> MultisignatureService::GenerateMultisigAddress(
     }
 
     return hash_result.Value();
+}
+
+Result<std::vector<uint8_t>> MultisignatureService::ParticipantDigest(const std::vector<uint8_t>& inner_bytes,
+                                                                    const std::vector<uint8_t>& multisig_address,
+                                                                    const std::vector<uint8_t>& genesis_hash) {
+    if (genesis_hash.size() != util::TransactionUtil::BLOCK_HASH_SIZE)
+        return Error{ErrorCode::InvalidArgument, "Participant digest needs a 32-byte genesis hash, got " + std::to_string(genesis_hash.size())};
+    std::vector<uint8_t> ms = multisig_address;
+    if (ms.size() == util::TransactionUtil::ACCOUNT_TYPE_SIZE + util::TransactionUtil::PUBLIC_KEY_SIZE &&
+        util::TransactionUtil::ReadInt32LE(ms.data()) == util::TransactionUtil::ACCOUNT_TYPE_ZBC)
+        ms.erase(ms.begin(), ms.begin() + util::TransactionUtil::ACCOUNT_TYPE_SIZE);
+    if (ms.size() != util::TransactionUtil::PUBLIC_KEY_SIZE)
+        return Error{ErrorCode::InvalidArgument, "Participant digest needs the 32-byte multisig address, got " + std::to_string(ms.size())};
+    const size_t tag_len = std::char_traits<char>::length(PARTICIPANT_SIGNING_TAG);
+    std::vector<uint8_t> pre;
+    pre.reserve(tag_len + genesis_hash.size() + ms.size() + inner_bytes.size());
+    pre.insert(pre.end(), PARTICIPANT_SIGNING_TAG, PARTICIPANT_SIGNING_TAG + tag_len);
+    pre.insert(pre.end(), genesis_hash.begin(), genesis_hash.end());
+    pre.insert(pre.end(), ms.begin(), ms.end());
+    pre.insert(pre.end(), inner_bytes.begin(), inner_bytes.end());
+    return crypto::Hash::SHA3_256(pre);
+}
+
+Result<std::vector<uint8_t>> MultisignatureService::ParticipantDigest(const std::vector<uint8_t>& inner_bytes,
+                                                                    const std::vector<uint8_t>& multisig_address) {
+    if (!chain::Identity::IsSet())
+        return Error{ErrorCode::Internal, "Chain identity not initialised: cannot compute the multisig participant digest"};
+    return ParticipantDigest(inner_bytes, multisig_address, chain::Identity::GenesisHash());
 }
 
 Result<model::MultiSignatureTransactionBody> MultisignatureService::ParseBodyBytes(
@@ -344,5 +409,13 @@ std::vector<uint8_t> MultisignatureService::GetBodyBytes(
     return buffer;
 }
 
+Result<model::Transaction> MultisignatureService::ParseInnerTransaction(
+    const std::vector<uint8_t>& unsigned_tx_bytes) {
+
+    // Parse as unsigned transaction (no signature)
+    return util::TransactionUtil::ParseTransactionBytes(unsigned_tx_bytes, false);
+}
+
 }  // namespace transaction
+
 }  // namespace zoobc

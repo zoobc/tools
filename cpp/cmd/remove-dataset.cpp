@@ -6,6 +6,7 @@
 using namespace txc;
 
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
     ToolConfig config;
     config.name = "ZooBC Remove Account Dataset Tool";
     config.description = "Deactivate a key-value property on an account.";
@@ -28,10 +29,10 @@ int main(int argc, char* argv[]) {
 
     try {
         auto setter_kp = derive_zbc_keypair(params.values[0]);
-        if (!setter_kp.IsOk()) { emit_error(setter_kp.GetError().ToString()); return 1; }
+        if (!setter_kp.IsOk()) { return fail(emit_error, exit_code::USAGE, setter_kp.GetError().ToString()); }
 
         auto recip_result = parse_address(params.values[1]);
-        if (!recip_result.IsOk()) { emit_error("Invalid recipient: " + recip_result.GetError().ToString()); return 1; }
+        if (!recip_result.IsOk()) { return fail(emit_error, exit_code::USAGE, "Invalid recipient: " + recip_result.GetError().ToString()); }
 
         std::string property = params.values[2];
         std::string value = params.values[3];
@@ -58,8 +59,5 @@ int main(int argc, char* argv[]) {
             extra, emit_error,
             "SUCCESS: Remove account dataset transaction submitted!");
 
-    } catch (const std::exception& e) {
-        emit_error(e.what());
-        return 1;
-    }
+    } catch (const std::exception& e) { return fail(emit_error, exit_code::USAGE, e.what()); }
 }

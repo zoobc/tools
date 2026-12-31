@@ -9,8 +9,7 @@
 // address it does not use the recovery id at all), so one signer's one signature had up to eight byte strings. Every site
 // that verifies a signature by such a key asks this first: the transaction envelope, a multisig participant's signature
 // (carried in a MultiSignature body and counted at completion), an escrow co-signature, an account-group consent
-// (kind 0, each kind 1 participant, kind 2) and a fee-vote reveal's voter signature, plus the fork weigher's owner check
-// on a branch's registry transactions. A pure function of the bytes and the height, so admission and block validation
+// (kind 0, each kind 1 participant, kind 2), plus the fork weigher's owner check on a branch's registry transactions. A pure function of the bytes and the height, so admission and block validation
 // give one answer. A foreign carrier (a raw Ethereum transaction in `message`) follows its own chain's rules
 // (foreign_carrier_bound) and is not asked.
 #include <cstdint>

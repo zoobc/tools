@@ -112,8 +112,9 @@ constexpr int64_t BlocksPerWeekFor(int64_t block_time_interval) {
 
 // Score dynamics: the score road (LV1; include/zoobc/consensus/score_road.h). A missing node loses
 // score_loss_per_unit_bps per unit, own blocks climb score_climb_ratio times slower, a producer whose
-// blocks carry too few receipts drifts down decrease_score_divider weeks from 100 % to 0 (call 2);
-// every number is a genesis parameter (call 3). There is no per-skip charge any more.
+// blocks carry too few receipts falls on the scale of the climb (0.7.1; decrease_score_divider is still
+// read and checked, but no formula uses it); every number is a genesis parameter (call 3). There is no
+// per-skip charge any more.
 
 // Block constants - PoP specification
 // DO NOT "FIX" THIS TO 15. Blocks land 15 seconds apart, so this looks wrong and has been changed
@@ -146,7 +147,18 @@ constexpr int64_t BLOCKSMITH_TIME_GAP = 10;       // Go: MainSmithingBlocksmithT
 constexpr int64_t EMPTY_BLOCK_SKIPPED_LIMIT = 10; // Go: EmptyBlockSkippedBlocksmithLimit
 
 // Transaction constants (matching Go: common/constant/transaction.go)
-constexpr int MAX_MESSAGE_LENGTH = 64000;  // 64kb
+// What a transaction's message may hold (TransactionValidator's message check, at the height of the block that carries
+// it). From rule message_4096_bytes (owner decision D125) every message holds up to MESSAGE_MAX_BYTES whatever it carries:
+// text, a message sealed to its recipient (crypto/message_encryption.h: 52 bytes of envelope, so 4,044 bytes of
+// plaintext) or another chain's signed transaction (a foreign carrier, held to the same 4,096 bytes on both sides of
+// the rule). Below the rule text held MESSAGE_TEXT_MAX_BYTES_BEFORE_4096 and a sealed message that plus
+// MESSAGE_SEALED_ALLOWANCE_BEFORE_4096. The minimum fee prices every byte of it (TransactionValidator::CalculateMinimumFee).
+constexpr size_t MESSAGE_MAX_BYTES = 4096;
+// The longest envelope signature of a classical account: an uncompressed secp256k1 key with its signature (2 + 65 + 64). The
+// bytes above it are priced like body bytes (TransactionValidator::CalculateMinimumFee).
+constexpr size_t CLASSICAL_SIGNATURE_MAX_BYTES = 131;
+constexpr size_t MESSAGE_TEXT_MAX_BYTES_BEFORE_4096 = 256;
+constexpr size_t MESSAGE_SEALED_ALLOWANCE_BEFORE_4096 = 64;
 constexpr int MAX_MESSAGE_LENGTH_ESCROW_INSTRUCTION = 128000;  // 128kb
 // DeclineEscrowRequest (type 516): the decliner's reason (the payer's for a request, the recipient's for an
 // escrow), stored with the request or the escrow and returned by the API.
@@ -167,6 +179,9 @@ constexpr int64_t TRANSACTION_FUTURE_TOLERANCE = 3600;
 // carried it: its stated expiry (at most a day after its timestamp) plus the hour its timestamp may lead
 // that block. 25 hours: every node keeps transaction ids, the replay guard, at least this long.
 constexpr int64_t TRANSACTION_REPLAY_WINDOW_SECONDS = TRANSACTION_EXPIRY_CAP + TRANSACTION_FUTURE_TOLERANCE;
+// Rule multisig_release_inner: how long a release transaction inside a MultiSignature may be used after its timestamp
+// (MultisignatureService::ReleaseInnerTimeProblem): the time several people have to sign on separate devices.
+constexpr int64_t RELEASE_INNER_EXPIRY_SECONDS = 7 * 86400;
 constexpr int64_t ONE_FEE_PER_BYTE_TRANSACTION = 10000;  // Used for fee per byte accuracy
 constexpr int COMPLETE_MINUTES_UNIT = 60;  // 60 seconds
 
@@ -304,32 +319,10 @@ constexpr uint32_t PRUNING_CHUNKED_SIZE = 500;  // Go: PruningChunkedSize
 // We keep 2 snapshots: current + one previous for rollback
 constexpr uint32_t SNAPSHOTS_TO_KEEP = 2;
 
-// Calculate pruning height based on snapshot intervals
-// Data older than (2 * snapshot_interval) can be pruned
-inline uint32_t GetSnapshotBasedPruneHeight(uint32_t current_height) {
-    uint32_t interval = GetSnapshotInterval();
-    uint32_t keep_blocks = SNAPSHOTS_TO_KEEP * interval;
-    if (current_height <= keep_blocks) {
-        return 0;  // Not enough blocks yet
-    }
-    return current_height - keep_blocks;
-}
-
-// For rollback safety, use the more conservative of:
-// - 2 * MIN_ROLLBACK_BLOCKS (for fork safety)
-// - 2 * snapshot_interval (for rebuild safety)
-inline uint32_t GetSafePruneHeight(uint32_t current_height) {
-    uint32_t rollback_based = (current_height > 2 * MIN_ROLLBACK_BLOCKS)
-        ? current_height - 2 * MIN_ROLLBACK_BLOCKS : 0;
-    uint32_t snapshot_based = GetSnapshotBasedPruneHeight(current_height);
-    // Use the LOWER height (more conservative - keep more data)
-    return std::min(rollback_based, snapshot_based);
-}
-
 // Blocksmith selection constants (PoP consensus)
 // Only top X nodes in priority list can produce normal blocks
 // Nodes beyond this can only produce empty blocks
-constexpr uint32_t MAX_PRIORITY_BLOCKSMITHS = 10;  // TBD: exact number pending
+constexpr uint32_t MAX_PRIORITY_BLOCKSMITHS = 10;  // the rounds whose block may carry transactions (owner's choice: 10)
 
 // Cumulative difficulty calculation
 // Difficulty for a block = DIVISOR / (number of blocksmiths that could have produced it)
@@ -370,6 +363,15 @@ static_assert(SIGNAL_WINDOW_BLOCKS <= SIGNAL_WINDOW_MAX_BLOCKS, "the signal wind
 // 16 F2-4: a bundle activates no earlier than the release registry's height for its release plus
 // this (ROLLING-UPGRADE.md §7.4): the time the self-updater needs to reach the fleet.
 constexpr uint32_t ACTIVATION_FLOOR_BLOCKS = 5760;   // one day at 15 s
+// The short floor of the test chains (owner, 2026-11-23): on the devnet and the testnet (TEST_CHAIN_FLOOR_IDS, the chain_id
+// of the genesis) a bundle from 605 on switches on no earlier than this many blocks after the earliest unrevoked
+// registration of a release that carries it (0.6.6 and every later release: consensus/registry_floor.h). Until such a
+// release is registered the day above stands, as every older binary computes it. The mainnet and any other chain: the day.
+constexpr uint32_t TEST_CHAIN_ACTIVATION_FLOOR_BLOCKS = 60;   // fifteen minutes at 15 s
+constexpr const char* TEST_CHAIN_FLOOR_IDS[] = {"zoobc-dev", "zoobc-test"};
+// Rule release_names_its_wait (D183): a RegisterRelease may name the blocks its rules wait after it, at most this many
+// (seven days at 15 s); below the chain's floor (the two above) it is raised to it (consensus/registry_floor.h).
+constexpr uint32_t RELEASE_WAIT_MAX_BLOCKS = 40320;
 
 // Salt for turn-based randomness derivation
 // Tr0 = hash(block_seed || BLOCKSMITH_TURN_SALT)
@@ -430,16 +432,12 @@ static_assert(QUEUE_ATTENDANCE_MAX_AGE_BLOCKS <= SNAPSHOT_BLOCK_REFERENCE_REACH,
 // queued node's held amount sits in lock_release until release_height (LV12). The hold is the genesis
 // parameter exit_cooldown_blocks; this is its compiled default.
 constexpr uint32_t EXIT_COOLDOWN_BLOCKS = 40320;   // 7 days at 15 s
-// Rule admission_small_registry_cap (8 F5 / 19 F4): the admission delay's ceiling while the active
-// registry is below the genesis min_registry_size. A chain at the floor must admit faster, not slower.
+// Rule admission_small_registry_cap (8 F5 / 19 F4): the admission delay's ceiling while the registry is small: below the
+// genesis min_registry_size, and under rule admission_small_by_pace_count below admission_small_registry_nodes counted. A chain at the floor must admit faster, not slower.
 constexpr int64_t ADMISSION_SMALL_REGISTRY_MAX_DELAY_SECONDS = 604800;
 // Rule claim_two_step (9 F3): blocks between a node-key claim's announcement and its execution, one
 // admission cycle on the preset (7 days at 15 s), during which the owner may remove the node.
 constexpr uint32_t NODE_CLAIM_DELAY_BLOCKS = 40320;
-// CF6 (owner decision 2026-10-26, b2; call 15): blocks between the block that includes a seat change (a
-// node-key rotation today; the transfer-seat transaction later) and the block where it takes effect, 30
-// minutes at 15 s. Until then the seat keeps its key everywhere a key is read (consensus/seat_change.h).
-constexpr uint32_t SEAT_CHANGE_DELAY_BLOCKS = 120;
 // The pre-genesis roll call (owner decision 2026-10-27, j51; consensus/roll_call.h): the compiled default of the
 // genesis parameter roll_call_blocks, the blocks 1 .. N in which a genesis seat's RollCall counts (about five minutes
 // at 15 s), and its smallest value (block 1 is drawn over every seat, so a window needs a block after it).
@@ -457,6 +455,37 @@ constexpr int64_t  MARKET_DEPOSIT_REFUND_FILLS = 100;
 // 18 F3 (rule permanent_state_priced): an order's quote notional (amount x price / 1e8) must be at least this
 // many units of the quote token, 0.025 (the base action fee's figure), so a fill is worth at least a fee.
 constexpr int64_t  ORDER_MIN_NOTIONAL_UNITS = ONE_ZBC / 40;
+// Rule order_fills_bounded: one order examines at most this many resting orders when it is matched.
+constexpr int64_t  ORDER_MAX_FILLS_PER_ORDER = 100;
+// Rule exchange_stop_orders: one account holds at most this many sleeping stop orders in one market (counted as of the
+// block a new one lands in), and at most this many stop orders fire in one block; one the limit leaves stays asleep and
+// fires in a later block whose transactions trade at or beyond its trigger again.
+constexpr int64_t  STOP_ORDERS_PER_ACCOUNT_MARKET = 20;
+constexpr int64_t  STOP_ORDERS_FIRED_PER_BLOCK = 50;
+// Rule claimable_voucher (transaction/voucher.h): a voucher holds at least VOUCHER_MIN_AMOUNT (0.1 ZBC: on mainnet figures
+// a newcomer can send three transfers or keep the account most of a year), and one CreateVoucher makes 1 to
+// VOUCHER_MAX_PER_TX (no limit per account or in total; a claim redeems one). Its rent is priced on VOUCHER_RECORD_BYTES, the
+// record a voucher keeps in the state while it waits, for its whole life. Its claim allowance is
+// VOUCHER_CLAIM_ALLOWANCE_MULTIPLE times a claim's minimum fee at the creating block.
+// Its life (owner, 2026-11-17: "30 days unless someone pays for longevity"): VOUCHER_ORDINARY_LIFETIME_BLOCKS (30 days of
+// 15-second blocks) is the life a wallet offers; a creator may state any life up to VOUCHER_MAX_LIFETIME_BLOCKS (a year) and
+// pays the record's rent for all of it at creation, to the longevity pool. A year bounds how stale the allowance fixed at
+// creation may grow against the voted fee scale, and how long a paper bearer note keeps its creator's money held.
+constexpr int64_t  VOUCHER_MIN_AMOUNT = ONE_ZBC / 10;
+constexpr uint32_t VOUCHER_ORDINARY_LIFETIME_BLOCKS = 172800;
+constexpr uint32_t VOUCHER_MAX_LIFETIME_BLOCKS = 2102400;
+constexpr size_t   VOUCHER_MAX_PER_TX = 100;
+constexpr uint64_t VOUCHER_RECORD_BYTES = 128;
+constexpr int64_t  VOUCHER_CLAIM_ALLOWANCE_MULTIPLE = 2;
+// Rule reply_allowance (owner decisions D125, D202; transaction/reply_allowance.h): an OfferReplyAllowance pays for at most
+// ALLOWANCE_MAX_REPLIES replies (the offer states how many, 1 or more), lives ALLOWANCE_MIN_LIFETIME_BLOCKS (its offer's block
+// and the next: a reply goes in a later block than its offer) to ALLOWANCE_MAX_LIFETIME_BLOCKS (30 days of
+// 15-second blocks) and pays the rent of an ALLOWANCE_RECORD_BYTES record for its whole life, as a voucher does. No minimum
+// amount: the fee of each reply prices it, and an allowance that cannot pay one goes back whole at its end.
+constexpr uint32_t ALLOWANCE_MAX_REPLIES = 100;
+constexpr uint32_t ALLOWANCE_MIN_LIFETIME_BLOCKS = 2;
+constexpr uint32_t ALLOWANCE_MAX_LIFETIME_BLOCKS = 172800;
+constexpr uint64_t ALLOWANCE_RECORD_BYTES = 128;
 
 // PoP Consensus - Network Topology
 // Network topology is reshuffled every ΔΥh blocks to ensure fairness
@@ -628,8 +657,26 @@ constexpr uint32_t BRIDGE_EVENT_IDLE_WINDOW = 720;
 
 constexpr char     BRIDGE_WITHDRAWAL_PREFIX[] = "ZBWDR1:";
 constexpr char     BRIDGE_WITHDRAWAL_MEMO[]   = "ZBW1|";   // memo that marks a transfer as a trigger; the destination after
-                                                           // it must suit the coin's chain (crypto::BridgeDestinationProblem)
+                                                           // it must suit the coin's chain
+                                                           // (util::address_text_063::WithdrawalDestinationProblem)
 constexpr int32_t  EVENT_TYPE_BRIDGE_BURN = 36;            // wrapper burned on a resolved withdrawal
+
+// ----- Bridge version 2 (rules bridge_v2_events to bridge_release_signatures): the five attestation prefixes, spelled
+// as transaction/bridge_v2.h spells them (the one grammar of each id and value). A deposit vote, a Bitcoin
+// confirmation, a node's bridge key, a committee change and a release signature. Under rule bridge_v2_events the two
+// version-1 prefixes above are refused and these must be canonical.
+constexpr char     BRIDGE_V2_DEPOSIT_PREFIX[]      = "ZBRDEP2:";
+constexpr char     BRIDGE_V2_CONFIRMATION_PREFIX[] = "ZBRCF2:";
+constexpr char     BRIDGE_V2_KEY_PREFIX[]          = "ZBKEY2:";
+constexpr char     BRIDGE_V2_COMMITTEE_PREFIX[]    = "ZBCOM2:";
+constexpr char     BRIDGE_V2_RELEASE_PREFIX[]      = "ZBREL2:";
+
+// ----- The bridge fee (rule bridge_withdrawal_fee, owner decisions D71, D141, D185; transaction/bridge_fee.h). Nothing
+// on a deposit. A withdrawal pays a gas part, a fixed number of the coin's units, and a part of its amount; both are
+// prices the registry votes (consensus/param_governance.h), and these are their values while a chain has no row.
+constexpr int64_t BRIDGE_WITHDRAWAL_FEE_BPS = 20;            // 0.2 % of the withdrawn amount, to the nodes that signed
+constexpr int64_t BRIDGE_GAS_PART_NATIVE    = 50000;         // 0.0005 of a foreign chain's own coin (ether)
+constexpr int64_t BRIDGE_GAS_PART_TOKEN     = 100000000;     // 1 of a coin that is a token contract (USDC, USDT)
 
 // ---- Scheduler / vested transfers (on-chain scheduler) ----
 // Scheduled transfers can be recurring (pull-mode) or vested (push on schedule).
@@ -662,7 +709,9 @@ constexpr int64_t DATASET_STORAGE_COST_PER_MIB = ONE_ZBC;
 constexpr int64_t STORAGE_ORACLE_MULTIPLIER_PPM = 1000000;
 
 // Exchange (docs/EXCHANGE_DESIGN.md). Taker fee in basis points, charged on the asset the taker
-// RECEIVES and paid to the block producer; makers pay nothing. Seeded into consensus_parameters at
+// RECEIVES, never paid to the block producer (rule taker_fee_to_lottery): in ZBC it joins the block's lottery,
+// in a user token its units leave the supply and their share of the backing joins the market's rent deposit;
+// makers pay nothing. Seeded into consensus_parameters at
 // genesis as `exchange_taker_fee_bps` and governable within 1..100 bps, so this is only the fallback
 // when the parameter row is missing (e.g. a chain built before the param existed).
 constexpr int64_t EXCHANGE_TAKER_FEE_BPS = 10;               // 0.1%
@@ -771,7 +820,7 @@ constexpr int32_t EVENT_TYPE_EXCHANGE_TRADE         = 56;  // AcceptSwapOffer / 
 constexpr int32_t EVENT_TYPE_MARKET_CREATION_COST   = 57;  // CreateMarket: the non-refundable creation cost (negative)
 constexpr int32_t EVENT_TYPE_ORDER_LOCKED           = 58;  // PlaceOrder: the ZBC hold for the order (negative)
 constexpr int32_t EVENT_TYPE_ORDER_RELEASED         = 59;  // unspent ZBC hold returned: at placement, CancelOrder, expiry (positive)
-constexpr int32_t EVENT_TYPE_EXCHANGE_TAKER_FEE     = 60;  // PlaceOrder fill: the ZBC taker fee credited to the block producer
+constexpr int32_t EVENT_TYPE_EXCHANGE_TAKER_FEE     = 60;  // PlaceOrder fill: the ZBC taker fee, credited to the lottery carry (rule taker_fee_to_lottery)
 constexpr int32_t EVENT_TYPE_TRIGGER_LOCKED         = 61;  // CreateTrigger: the amount locked until it fires (negative)
 constexpr int32_t EVENT_TYPE_TRIGGER_CANCELLED      = 62;  // CancelTrigger: the locked amount returned (positive)
 constexpr int32_t EVENT_TYPE_SCHEDULE_LOCKED        = 63;  // ScheduledTransfer (pre-locked): per_fire x fires locked (negative)
@@ -799,7 +848,7 @@ constexpr int32_t EVENT_TYPE_MARKET_DEPOSIT_REFUNDED = 71;  // PlaceOrder fill: 
 constexpr int32_t EVENT_TYPE_MULTISIG_INNER_FEE     = 70;
 constexpr int32_t EVENT_TYPE_MARKET_RENT_FED        = 72;  // PlaceOrder/CancelOrder: the sender's share of its fee fed into the market's rent deposit (negative) (rule market_rent)
 constexpr int32_t EVENT_TYPE_MARKET_PRUNED          = 73;
-// 8 F2 display (burn accounting, dzoobc-de on ac67c99f): every ZBC burn wrote one ledger row on the
+// 8 F2 display (burn accounting): every ZBC burn wrote one ledger row on the
 // burn address (AccountState::BurnAddress, a key nobody holds) with the burned amount as a positive
 // change, so supply = genesis + emission - sum(event 74) can be checked from the chain alone. The
 // address never has a balance row: the rows are the tally, not a movement into an account. NB2 (ZBC is
@@ -809,8 +858,9 @@ constexpr int32_t EVENT_TYPE_BURN                   = 74;
 // on the carry: + what a block's lottery could pay to nobody, - what the next block's lottery takes in.
 constexpr int32_t EVENT_TYPE_LOTTERY_CARRY          = 75;
 // NB2 (owner principle 2026-10-25: ZBC is never burned): the at-risk share of a node's lock lost on an
-// expulsion for cause (LV9) or an exit while missing (LV8), credited to the longevity pool. One row on the
-// pool, the amount positive, transaction_id = the exit's transaction or the expelled node's id.
+// expulsion for cause (LV9), an exit while missing (LV8) or a proven double signature (rule
+// equivocation_takes_at_risk_share), credited to the longevity pool. One row on the pool, the amount positive,
+// transaction_id = the exit's transaction, the expelled node's id or the equivocation report.
 constexpr int32_t EVENT_TYPE_LOCK_SHARE_TO_POOL     = 76;
 // SP12 (the archive): the storage-epoch reward of the honest holders of the sampled snapshot chunks,
 // snapshot_reward_share_ppm of the longevity pool: the pool's side negative, each owner's positive,
@@ -830,6 +880,25 @@ constexpr int32_t EVENT_TYPE_PREPAID_STORAGE_SPENT  = 83;
 // players' stakes (app_unused_share_bps), credited to the longevity pool. One row on the pool, positive,
 // transaction_id = the app (its CreateApp). Each player's refund is an app payout (100).
 constexpr int32_t EVENT_TYPE_APP_UNUSED_TO_POOL     = 84;
+// Rule split_every_credit: a token share a split policy forwards (no ZBC moves: balance_change 0; the units, the token and
+// the other side on the row's own columns), on the forwarder (out) and on the recipient (in).
+constexpr int32_t EVENT_TYPE_TOKEN_SPLIT_OUT        = 85;
+constexpr int32_t EVENT_TYPE_TOKEN_SPLIT_IN         = 86;
+// Rule claimable_voucher: what a CreateVoucher holds (each voucher's amount and claim allowance, negative on the creator),
+// what a claim pays its receiver (positive, the whole amount; the receiver's split rows follow it), and what comes back to
+// the creator (positive: the allowance a claim did not use, or the amount and the allowance at the voucher's end).
+// The claim's fee, paid out of the allowance, is the block's like every fee (no row: block.total_fee carries it).
+constexpr int32_t EVENT_TYPE_VOUCHER_LOCKED         = 87;
+constexpr int32_t EVENT_TYPE_VOUCHER_CLAIMED        = 88;
+constexpr int32_t EVENT_TYPE_VOUCHER_RETURNED       = 89;
+// Rule reply_allowance: what an OfferReplyAllowance holds (negative on its sender) and what comes back to it (positive: the
+// rest when the replies are used up, or at the allowance's end). A reply's fee, paid out of what is left, is the block's
+// like every fee (no row: block.total_fee carries it).
+constexpr int32_t EVENT_TYPE_ALLOWANCE_LOCKED       = 95;
+constexpr int32_t EVENT_TYPE_ALLOWANCE_RETURNED     = 96;
+// Rule name_yearly_fee (transaction/name_fee.h): a name's fee for one year (negative on its holder), at the claim with
+// the claiming transaction's id and at each anniversary with none; the pool's side is EVENT_TYPE_RENT_TO_POOL.
+constexpr int32_t EVENT_TYPE_NAME_FEE               = 97;
 // Addresses per group, the controller included. A consensus parameter (`account_group_max_members`);
 // this is the default when genesis does not set it (owner decision 2026-09-23: 100). The group pays
 // storage rent on its record's weight, which grows with every member (ACCOUNT_GROUP_MEMBER_ENTRY_BYTES
@@ -887,6 +956,8 @@ constexpr uint32_t SPLIT_POLICY_BP_SCALE = 10000;   // shares are basis points; 
 // (outbound, burns + publishes the foreign signature). Both are one vote per registered node,
 // anchored to a fact nobody can invent — a foreign-chain deposit, or the user's own on-chain
 // trigger transfer — so neither is a channel for free arbitrary traffic.
+// The five version-2 prefixes are bridge attestations too: each is a registered node's duty (a deposit vote, its bridge
+// key, a committee member's signature of a change or of a release), so the same registry gate holds them.
 inline bool IsBridgeAttestation(TransactionType t, const std::vector<uint8_t>& body) {
     if (t != TransactionType::AttestEvent) return false;
     if (body.size() < 4) return false;
@@ -895,8 +966,10 @@ inline bool IsBridgeAttestation(TransactionType t, const std::vector<uint8_t>& b
         len |= static_cast<uint32_t>(static_cast<uint8_t>(body[i])) << (8 * i);
     if (len == 0 || len > constants::BRIDGE_DEPOSIT_EVENT_ID_MAX) return false;
     if (4 + static_cast<size_t>(len) > body.size()) return false;
-    const char* const kPrefixes[] = {constants::BRIDGE_DEPOSIT_PREFIX,
-                                     constants::BRIDGE_WITHDRAWAL_PREFIX};
+    const char* const kPrefixes[] = {constants::BRIDGE_DEPOSIT_PREFIX,          constants::BRIDGE_WITHDRAWAL_PREFIX,
+                                     constants::BRIDGE_V2_DEPOSIT_PREFIX,       constants::BRIDGE_V2_CONFIRMATION_PREFIX,
+                                     constants::BRIDGE_V2_KEY_PREFIX,           constants::BRIDGE_V2_COMMITTEE_PREFIX,
+                                     constants::BRIDGE_V2_RELEASE_PREFIX};
     for (const char* p : kPrefixes) {
         const size_t plen = std::strlen(p);
         if (len >= plen && std::memcmp(body.data() + 4, p, plen) == 0) return true;

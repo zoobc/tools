@@ -9,12 +9,13 @@ on:
 jobs:
   linux:
     runs-on: ubuntu-latest
+    container: ubuntu:26.04   # OpenSSL 3.5 (ML-DSA-44): the runner's own Ubuntu has an older one
     steps:
       - uses: actions/checkout@v4
       - name: Dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build libsodium-dev libssl-dev libsecp256k1-dev
+          apt-get update
+          apt-get install -y --no-install-recommends g++ git ca-certificates cmake ninja-build libsodium-dev libssl-dev libsecp256k1-dev
       - name: Configure
         run: cmake -S cpp -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build

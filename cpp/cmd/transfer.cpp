@@ -6,12 +6,20 @@
 using namespace txc;
 
 int main(int argc, char* argv[]) {
-    // Optional: --liquid <minutes> turns this into a LiquidPayment that vests over time.
+    zoobc::ForbidCoreDumps();
+    note_typed(argc, argv);   // --liquid is read here, before parse_params
+    enable_address_announcement();   // each address read is said on stderr before signing (a terminal, or ZBC_ANNOUNCE_ADDRESSES)
+    // Optional: --liquid <minutes> turns this into a LiquidPayment that vests over time (of ZBC, or of the coin --token
+    // names: a liquid payment carries its coin, so --token is read only then).
     uint64_t liquid_minutes = 0; bool liquid = false;
     std::vector<char*> av;
     for (int i = 0; i < argc; i++) {
-        if (std::string(argv[i]) == "--liquid" && i + 1 < argc) {
-            liquid = true; liquid_minutes = std::stoull(argv[i + 1]); i++; continue;
+        if (std::string(argv[i]) == "--liquid") {
+            const bool json_out = std::none_of(argv, argv + argc, [](const char* a) { return std::string(a) == "-v" || std::string(a) == "--verbose"; });
+            if (i + 1 >= argc) return fail(make_emitter(json_out), exit_code::USAGE, "--liquid requires a value (minutes)");
+            try { liquid_minutes = parse_whole_u64(argv[i + 1], "--liquid"); }
+            catch (const std::exception& e) { return fail(make_emitter(json_out), exit_code::USAGE, e.what()); }
+            liquid = true; i++; continue;
         }
         av.push_back(argv[i]);
     }
@@ -19,14 +27,16 @@ int main(int argc, char* argv[]) {
 
     ToolConfig config;
     config.name = "ZooBC Transfer Tool";
-    config.description = "Send ZBC coins from one account to another.";
+    config.description = "Send ZBC coins from one account to another. --liquid <minutes> streams the amount over that many "
+                         "minutes instead (a LiquidPayment), of ZBC or of the coin --token <id> names.";
     config.tx_type = static_cast<uint32_t>(liquid ? zoobc::TransactionType::LiquidPayment
                                                    : zoobc::TransactionType::SendZBC);
     config.has_recipient = true;
     config.supports_multi_key = true;
+    config.takes_token = liquid;
     config.params = {
-        {"Sender private key", "sender_privkey", "Sender's private key (64 hex chars)", "", true, nullptr},
-        {"Recipient address",  "recipient",      "Recipient address (ZBC_/0x/1.../bc1...)", "", true, nullptr},
+        {"Sender private key", "sender_privkey", "Sender's private key (64 hex chars; 128 for a Cardano extended key with --ada)", "", true, nullptr},
+        {"Recipient address",  "recipient",      "Recipient address (ZBC_/0x/1.../bc1...); a node's ZNK_ name receives nothing", "", true, nullptr},
         {"Amount (atomic units)", "amount",       "Amount (atomic units, 1 ZBC = 100000000)", "", true, nullptr},
     };
 
@@ -56,15 +66,12 @@ int main(int argc, char* argv[]) {
 
         // Build body (liquid payment carries amount + vesting minutes)
         auto body_bytes = liquid
-            ? TransactionUtil::GetLiquidPaymentBodyBytes(amount, liquid_minutes)
+            ? TransactionUtil::GetLiquidPaymentBodyBytes(amount, liquid_minutes, params.token_id)
             : TransactionUtil::GetSendZBCBodyBytes(amount);
 
         // Format recipient display
         std::string recipient_display = recipient.display;
-        if (recipient.type == RecipientType::ZBC && recipient.address.size() == 36) {
-            recipient_display = zoobc::crypto::ZoobcAddress::Encode(
-                std::vector<uint8_t>(recipient.address.begin() + 4, recipient.address.end()), "ZBC");
-        }
+        if (const std::string own = zooBC_text(recipient.address); !own.empty()) recipient_display = own;
 
         // Extra fields for JSON success output
         json extra = {
@@ -72,9 +79,10 @@ int main(int argc, char* argv[]) {
             {"sender_type", sender.type_label},
             {"recipient", recipient_display},
             {"recipient_type", recipient.type_label},
-            {"amount", amount},
-            {"fee", params.fee}
+            {"amount", amount}
         };
+        if (!recipient.note.empty()) { extra["recipient_note"] = recipient.note; std::cerr << recipient.note << std::endl; }
+        if (liquid) { extra["liquid_minutes"] = liquid_minutes; if (params.token_id != 0) extra["token_id"] = std::to_string(params.token_id); }
 
         std::string verbose_msg = "SUCCESS: Transfer transaction submitted!";
 

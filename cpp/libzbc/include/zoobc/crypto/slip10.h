@@ -99,11 +99,18 @@ public:
     static Result<std::string> GenerateMnemonic(int word_count = 24);
 
     /**
-     * Validate mnemonic phrase
+     * Validate mnemonic phrase: 12, 15, 18, 21 or 24 words of the standard English list, lower case, single spaces,
+     * and the checksum bits. "app" is read as index 761 ("game"), the word this list had there before 0.6.3.
      * @param mnemonic Phrase to validate
      * @return true if valid
      */
     static bool ValidateMnemonic(const std::string& mnemonic);
+    // The same check with the reason for a refusal.
+    static Result<void> CheckMnemonic(const std::string& mnemonic);
+    // A word's index in the standard English list, "app" as 761; -1 for any other word.
+    static int WordIndex(const std::string& word);
+    // The word at an index of the standard English list (0..2047), or nullptr.
+    static const char* Word(int index);
 };
 
 /**
@@ -124,11 +131,15 @@ public:
     static std::string Encode(const std::vector<uint8_t>& public_key, const std::string& prefix = "ZBC");
 
     /**
-     * Decode ZooBC address to public key
-     * @param address Base64-encoded address (with or without prefix)
-     * @return 32-byte public key (if checksum valid)
+     * The 32 bytes of an address text of any prefix whose checksum holds, but ZBQ_: a quantum account (type 18) is refused,
+     * because a caller that asks for bytes alone makes an ordinary account (type 0) of them, and that one would have no key.
+     * Where a text must be of one kind, DecodeAs names it; where it may be any account, crypto::DecodeAccountAddress gives
+     * the typed account.
      */
     static Result<std::vector<uint8_t>> Decode(const std::string& address);
+
+    /** The 32 bytes of an address text that begins with `prefix` ("ZBC", "ZBQ", ...), however it is written; else an error. */
+    static Result<std::vector<uint8_t>> DecodeAs(const std::string& address, const std::string& prefix);
 
     /**
      * True if `address` is a formatted ZooBC address with the given 3-char prefix

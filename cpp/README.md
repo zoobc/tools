@@ -1,6 +1,6 @@
 # C++ tools
 
-The reference implementation of the ZooBC command-line tools: 57 small programs and the
+The reference implementation of the ZooBC command-line tools: 61 small programs and the
 library they share. Everything talks to a node or gateway over its public HTTP API; nothing here
 is node code.
 
@@ -8,16 +8,18 @@ is node code.
 libzbc/       keys, addresses, hashing, transaction serialisation and signing (the core)
 cmd/          one source file per tool, plus the shared headers
 third_party/  cpp-httplib and nlohmann/json, header-only, unmodified
-cmake/        find module for libsodium
+cmake/        find module for libsodium, and the check that OpenSSL has ML-DSA-44
 tests/        offline smoke test, run by ctest
 UPSTREAM.txt  which node commit the core was last synchronised from
 ```
 
 ## Build
 
-Requirements: a C++17 compiler, CMake 3.16 or newer, libsodium, OpenSSL and secp256k1.
+Requirements: a C++17 compiler, CMake 3.17 or newer, libsodium, OpenSSL 3.5 or newer and secp256k1.
+A node key can be ML-DSA-44 (FIPS 204), which OpenSSL has from 3.5 on: the configure step tries it and
+stops with one line when it is missing.
 
-Debian or Ubuntu:
+Ubuntu 26.04 or newer (an older release brings an older OpenSSL):
 
 ```
 sudo apt install cmake g++ libsodium-dev libssl-dev libsecp256k1-dev
@@ -53,8 +55,10 @@ export ZBC_KEY=<64 hex>                             the sender key, kept out of 
 build/zbc-cli send-zbc - ZBC_... 100000000          send 1 ZBC (amounts are atomic units, 10^8 per ZBC)
 printf '%s' '{"recipient":"ZBC_...","amount":100000000}' | build/zbc-cli send-zbc --json-input
 
-build/zbc-cli sign-message <64 hex> "text"          off-chain signature, no node needed
-build/zbc-cli verify-message ZBC_... "text" <sig>   exit 0 valid, exit 10 not
+build/zbc-cli sign-message <64 hex> "text" --genesis <64 hex>
+                                                    off-chain signature for one chain, no node needed
+build/zbc-cli verify-message ZBC_... "text" <sig> --genesis <64 hex>
+                                                    the same chain as it was signed for: exit 0 valid, exit 10 not
 
 build/zbc-cli send-zbc - ZBC_... 100000000 --genesis <64 hex> --timestamp 1700000000 --offline
                                                     build, sign and hash without a node: prints
@@ -102,7 +106,7 @@ node accepted the transaction into its pool, not that it is in a block.
 | `zbc-token-issue` | `cmd/issue-token.cpp` | Issue a native token (colored coin) backed by ZBC |
 | `zbc-token-transfer` | `cmd/token-transfer.cpp` | Transfer a held token to a recipient |
 | `zbc-token-mint` | `cmd/mint-token.cpp` | Mint a token (token_id + amount) |
-| `zbc-token-burn` | `cmd/burn-token.cpp` | Burn a token (token_id + amount) |
+| `zbc-token-burn` | `cmd/burn-token.cpp` | Burn units of a redeemable token: their share of the backing comes back to you; any other token is refused |
 | `zbc-token-finance` | `cmd/finance-token.cpp` | Top up a token's survival financing (the fee buys persistence). Body = 8-byte token_id |
 
 **Exchange**
@@ -133,6 +137,8 @@ node accepted the transaction into its pool, not that it is in a block.
 |--------|--------|------|
 | `zbc-storage-prepay` | `cmd/add-prepaid-storage.cpp` | Fund your account's prepaid storage balance (pays dataset storage rent). Body = 8-byte amount |
 | `zbc-dfs-create-file` | `cmd/dfs-create-file.cpp` | Create an on-chain file. Body = u32 path_len | path | u32 content_len | content |
+| `zbc-dfs-delete-file` | `cmd/dfs-delete-file.cpp` | Delete an on-chain file you created |
+| `zbc-fund-stored-file` | `cmd/fund-stored-file.cpp` | Add to the rent deposit of a stored file |
 | `zbc-dataset-setup` | `cmd/setup-dataset.cpp` | Create or update a key-value property on an account |
 | `zbc-dataset-remove` | `cmd/remove-dataset.cpp` | Deactivate a key-value property on an account |
 | `zbc-escrow-approve` | `cmd/approve-escrow.cpp` | Approve or reject an escrow transaction. The escrow is named by the full  |
@@ -141,23 +147,22 @@ node accepted the transaction into its pool, not that it is in a block.
 | `zbc-trigger-create` | `cmd/create-trigger.cpp` | Schedule a SendZBC to fire at a future block height (or on an oracle event).  |
 | `zbc-trigger-cancel` | `cmd/cancel-trigger.cpp` | Cancel a pending trigger you own; the locked amount is refunded. Body = 8-byte trigger_id |
 | `zbc-fund-longevity` | `cmd/fund-longevity.cpp` | Attach a rent deposit to a transaction so pruning skips it.  |
-| `zbc-cancel-longevity` | `cmd/cancel-longevity.cpp` | Cancel a sponsorship you created. Refunds the remainder less the current  |
 | `zbc-close-longevity` | `cmd/close-longevity.cpp` | Close the longevity record of a transaction you sent; the remaining deposit goes to the longevity node pool. Body = 8-byte target id |
 | `zbc-split-policy` | `cmd/split-policy-set.cpp` | Set or clear the account's split policy: every incoming credit (ZBC or token) is forwarded to up to 10 recipients by share |
 | `zbc-fee-vote-commit` | `cmd/fee-vote-commit.cpp` | Submit a hashed fee vote during the commit phase |
 | `zbc-fee-vote-reveal` | `cmd/fee-vote-reveal.cpp` | Reveal the actual fee vote during the reveal phase |
 | `zbc-multisig` | `cmd/multisig.cpp` | N-of-M multisig transfer: inner transaction plus participant signatures |
 | `zbc-multisig-offline` | `cmd/multisig-offline.cpp` | N-of-M multisig where each participant keeps their key: prepare / sign offline per participant / combine / submit ([`../docs/MULTISIG_OFFLINE.md`](../docs/MULTISIG_OFFLINE.md)) |
-| `zbc-governance-vote` | `cmd/governance-vote.cpp` | Declare the value this node wants for a governable parameter (2/3 of the registry must agree) |
+| `zbc-governance-vote` | `cmd/governance-vote.cpp` | Vote the value this node wants for a price the chain lets its nodes set. At the end of each snapshot cycle the price becomes the average over the counted registry nodes: a vote counts as at most 20 % above and at least half of today's price, a node that did not vote counts as today's price |
 
 **Nodes, gateways, archivals, relays**
 
 | Binary | Source | Does |
 |--------|--------|------|
 | `zbc-node-register` | `cmd/register-node.cpp` | Register a new node on the ZooBC network |
-| `zbc-node-update` | `cmd/update-node.cpp` | Update a node registration to change the locked balance |
+| `zbc-node-update` | `cmd/update-node.cpp` | Raise a node's stake (it is never lowered), or change the node's key |
 | `zbc-node-remove` | `cmd/remove-node.cpp` | Remove a node from the registry and return locked balance to owner |
-| `zbc-node-claim` | `cmd/claim-node.cpp` | Claim back locked balance from an expired or deleted node registration |
+| `zbc-node-claim` | `cmd/claim-node.cpp` | Claim a node's stake with the node's proof line or key: the owner's own claim is an exit, as `zbc-node-remove`; another account's claim executes 40,320 blocks later, unless the owner removes the node first |
 | `zbc-gateway-register` | `cmd/gateway-register.cpp` | Announce a gateway you run: gateway_key + domain + url, locking the registration stake |
 | `zbc-gateway-unregister` | `cmd/gateway-unregister.cpp` | Withdraw a gateway you registered, refunding the locked stake |
 | `zbc-archival-register` | `cmd/archival-register.cpp` | Announce a registered node as archival (serves history + the read API): node_key + domain + url |
@@ -181,13 +186,21 @@ node accepted the transaction into its pool, not that it is in a block.
 | `zbc-account-solana` | `cmd/account-gen.cpp` | Solana address and key |
 | `zbc-account-polkadot` | `cmd/account-gen.cpp` | Polkadot address and key |
 
+## Node keys
+
+A node's key has a type since release 0.7.2: Ed25519 or ML-DSA-44. It is written as one line, `ed25519:<64 hex>` or
+`ml-dsa-44:<64 hex>`, and a tool that needs it takes it from a file (`@node.conf`, `@key-file`, mode 0600), from standard
+input or from the environment, never from the command line. A node is named by its key hash (`ZNK_...`). To register a
+node, change its key or claim it, the owner's account signs; the node's side is the line `zoobc-node --node-proof` prints
+(`ZBCNODE1:...`), so the two keys never need to be on one computer. These tools do not talk to a chain of before 0.7.2.
+
 ## Keeping the core in step with the node
 
-`libzbc` is the node's own crypto, address and serialisation code, copied file by file, so the
-bytes the tools sign are exactly the bytes the node verifies. `UPSTREAM.txt` names the node commit
-of the last copy. The synchronisation is a script on the node side; the copy is not edited here.
-The multisig helpers in `libzbc/src/transaction/` are the two stateless functions the tools need
-from the node's multisignature service, extracted verbatim.
+`libzbc` is the node's own crypto, address and serialisation code, so the bytes the tools sign are exactly the bytes the
+node verifies. `UPSTREAM.txt` names the release and the commit of the last copy. A script on the node side writes `cmd/`,
+`libzbc/`, `third_party/` and `cmake/`: it follows the tools' own `#include` lines and copies what they reach. A file that
+begins with "Taken from the ZooBC node's ..." holds only the functions the tools call, unchanged; the rest of that file is the
+node's state code. Nothing in these folders is edited here.
 
 ## Licence
 

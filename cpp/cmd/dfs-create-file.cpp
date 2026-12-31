@@ -10,10 +10,11 @@ static void putU32(std::vector<uint8_t>& b, uint32_t v){ for(int i=0;i<4;i++){ b
 // Create an on-chain DFS file from the command line.
 //
 // The body is the file itself — path and content — so this is the one ordinary transaction whose
-// payload can be tens of kilobytes (the input validator caps a plain message at 256 bytes but a
-// body at 64 KB). That makes it the natural target for exercising paid longevity: rent is sized
+// payload can be tens of kilobytes (a message holds at most 4,096 bytes, 256 of text before rule message_4096_bytes,
+// but a body 64 KB). That makes it the natural target for exercising paid longevity: rent is sized
 // by payload bytes, so a large file is the only way to watch a minimum deposit drain inside a day.
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
     ToolConfig config;
     config.name = "ZooBC DFS Create File Tool";
     config.description = "Create an on-chain file. Body = u32 path_len | path | u32 content_len | content.\n"
@@ -31,11 +32,11 @@ int main(int argc, char* argv[]) {
     int rc=parse_params(config,argc,argv,params,[&](const std::string& m){emit_error(m);}); if(rc!=0) return rc==-1?0:rc;
     emit_error=make_emitter(params.json_output); if(!init_sodium(emit_error)) return 1;
     try {
-        auto kp=derive_zbc_keypair(params.values[0]); if(!kp.IsOk()){emit_error(kp.GetError().ToString());return 1;}
+        auto kp=derive_zbc_keypair(params.values[0]); if(!kp.IsOk()){ return fail(emit_error, exit_code::USAGE, kp.GetError().ToString()); }
         const std::string& path=params.values[1];
-        if(path.empty()||path[0]!='/'){emit_error("path must start with /");return 1;}
+        if(path.empty()||path[0]!='/'){ return fail(emit_error, exit_code::USAGE, "path must start with /"); }
         std::ifstream in(params.values[2], std::ios::binary);
-        if(!in){emit_error("cannot read content file: "+params.values[2]);return 1;}
+        if(!in){ return fail(emit_error, exit_code::USAGE, "cannot read content file: "+params.values[2]); }
         std::vector<uint8_t> content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         std::vector<uint8_t> body;
         putU32(body,(uint32_t)path.size()); body.insert(body.end(),path.begin(),path.end());
@@ -44,5 +45,5 @@ int main(int argc, char* argv[]) {
         json extra={{"owner_address",sender_addr},{"path",path},{"content_bytes",content.size()},{"body_bytes",body.size()}};
         return run_transaction(params,config.tx_type,kp.Value().public_key,std::vector<uint8_t>{},body,
                                kp.Value(),KeyType::ZBC,extra,emit_error,"SUCCESS: file created!");
-    } catch(const std::exception& e){ emit_error(e.what()); return 1; }
+    } catch(const std::exception& e){ return fail(emit_error, exit_code::USAGE, e.what()); }
 }

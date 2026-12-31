@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci
 
-// bridge_keygen.h — deterministic derivation of a node's per-chain bridge signer keys.
-// Shared by zbc-bridge-keygen and its test so the "same seed always regenerates the same
-// keys" recovery guarantee is verifiable. Pure functions of the node seed (SHA3 domain
-// separation per chain); no wall-clock, no randomness.
+// bridge_keygen.h — a bridge member's keys.
+//
+// zbc-bridge-keygen: one secp256k1 key per node, the keeper's own Ethereum account, made on the node's own box, in its
+// own owner-only key file. (The 0.6.3 committee's member record, format zbc-bridge-member-v2, left in 0.7.0.)
+//
+// The per-chain derivation below (deriveNode, the record format "zbc-bridge-member-v1") is what zbc-bridge-multisig
+// reads for the Bitcoin and other multisig addresses; the keeper does not use it.
 //
 // Custody ceremony (security review 2026-11-07, H-6): every member generates its OWN node seed on its
-// own machine (zbc-bridge-keygen), keeps the private keys there, and hands over only its public record
-// (memberPublicJson); the custody multisig is built from the collected public records
+// own machine, keeps the private keys there, and hands over only its public record
+// (MEMBER_FORMAT); the custody multisig is built from the collected public records
 // (zbc-bridge-multisig --pubkeys). No process ever holds two members' keys. nodeSeedFromMaster (every
 // member's seed from one master) makes the k-of-n custody 1-of-1 and is for tests only
 // (--insecure-single-dealer).
@@ -22,6 +25,7 @@
 #include "zoobc/crypto/ethereum_signature.h"
 #include "zoobc/crypto/bitcoin_signature.h"
 #include "zoobc/crypto/ss58.h"
+#include "zoobc/transaction/bridge_v2.h"
 
 namespace bkg {
 
@@ -119,7 +123,11 @@ struct NodeSigners { std::string zbc_owner, backup_seed; std::vector<ChainKey> c
 // NOTE: verify each against the chain's reference tool before real custody.
 
 // Bitcoin P2WSH k-of-n: OP_k <sorted compressed pubkeys> OP_n OP_CHECKMULTISIG, witness v0.
+// OP_k and OP_n are written as the one-byte numbers OP_1..OP_16 (0x51..0x60), so the script holds at most 16 keys:
+// above that 0x50 + n is another opcode, and coins sent to the address it gave could never be spent. Returns an empty
+// string for k or n outside 1..16 or k above n; the caller says that no address was derived.
 inline std::string btc_p2wsh(std::vector<std::vector<uint8_t>> pubs, int k){
+    if (k < 1 || pubs.empty() || pubs.size() > 16 || k > (int)pubs.size()) return std::string();
     std::sort(pubs.begin(), pubs.end());                    // BIP67 canonical ordering
     std::vector<uint8_t> ws;
     ws.push_back((uint8_t)(0x50 + k));                      // OP_k
@@ -256,24 +264,29 @@ inline NodeSigners deriveNode(const std::vector<uint8_t>& node_seed,
     return ns;
 }
 
-// The public record a member hands to the custody coordinator: its ZBC owner address and, per chain, the
-// signer address and public key. No private key and no seed (zbc-bridge-keygen --public-out).
+// The format of the public record a member hands to the custody coordinator (zbc-bridge-multisig --pubkeys): its ZBC
+// owner address and, per chain, the signer address and public key; no private key and no seed. No tool of this release
+// writes one (the Bitcoin bridge is not built).
 inline constexpr const char* MEMBER_FORMAT = "zbc-bridge-member-v1";
-inline std::string memberPublicJson(const NodeSigners& n){
-    std::string o = std::string("{\"format\":\"") + MEMBER_FORMAT + "\",\"zbc_owner\":\"" + n.zbc_owner + "\",\"signers\":{";
-    for(size_t k=0;k<n.chains.size();k++){
-        const auto& c = n.chains[k];
-        if(k) o += ",";
-        o += "\"" + c.chain + "\":{\"address\":\"" + c.address + "\",\"pubkey\":\"" + toHex(c.pubkey) + "\"}";
-    }
-    return o + "}}";
-}
 
 // TESTS ONLY (--insecure-single-dealer): node_seed for index i from ONE master seed, so whoever holds the
 // master holds every member's key. A real custody is built from per-member public records instead.
 inline std::vector<uint8_t> nodeSeedFromMaster(const std::vector<uint8_t>& master, int i){
     std::vector<uint8_t> idx{(uint8_t)(i>>24),(uint8_t)(i>>16),(uint8_t)(i>>8),(uint8_t)i};
     return derive(master, std::string(idx.begin(), idx.end()));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The keeper's Ethereum account key (zbc-bridge-keygen --out)
+// ---------------------------------------------------------------------------------------------------------------
+// A fresh secp256k1 key from the system's random source.
+inline bool newBridgeKey(zoobc::transaction::bridge_v2::PrivateKey& priv, zoobc::transaction::bridge_v2::BridgeKey& pub){
+    for(int tries=0; tries<16; ++tries){
+        randombytes_buf(priv.data(), priv.size());
+        if(auto k = zoobc::transaction::bridge_v2::BridgePublicKey(priv)){ pub = *k; return true; }
+    }
+    sodium_memzero(priv.data(), priv.size());
+    return false;
 }
 
 }  // namespace bkg

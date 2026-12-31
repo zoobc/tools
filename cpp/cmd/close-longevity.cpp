@@ -14,6 +14,7 @@ static void putU64(std::vector<uint8_t>& b, int64_t v){ for(int i=0;i<8;i++){ b.
 // payer that tops the record up again withdraws its vote; GET /api/v1/accounts/<a>/survival shows the
 // payers, their unused money and the votes.
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
     ToolConfig config;
     config.name = "ZooBC Close Longevity Tool";
     config.description = "Vote to close a longevity record you paid into. It closes when every payer with "
@@ -30,9 +31,9 @@ int main(int argc, char* argv[]) {
     int rc=parse_params(config,argc,argv,params,[&](const std::string& m){emit_error(m);}); if(rc!=0) return rc==-1?0:rc;
     emit_error=make_emitter(params.json_output); if(!init_sodium(emit_error)) return 1;
     try {
-        auto kp=derive_zbc_keypair(params.values[0]); if(!kp.IsOk()){emit_error(kp.GetError().ToString());return 1;}
+        auto kp=derive_zbc_keypair(params.values[0]); if(!kp.IsOk()){ return fail(emit_error, exit_code::USAGE, kp.GetError().ToString()); }
         int64_t target=parse_id_i64(params.values[1],"target_tx_id");
-        if(target==0){emit_error("target transaction id must not be 0");return 1;}
+        if(target==0){ return fail(emit_error, exit_code::USAGE, "target transaction id must not be 0"); }
         std::vector<uint8_t> body; putU64(body,target);
         std::string sender_addr=zoobc::crypto::ZoobcAddress::Encode(kp.Value().public_key,"ZBC");
         json extra={{"voter_address",sender_addr},{"target_tx_id",std::to_string(target)},
@@ -40,5 +41,5 @@ int main(int argc, char* argv[]) {
                     {"leftover_goes_to","longevity node pool"}};
         return run_transaction(params,config.tx_type,kp.Value().public_key,std::vector<uint8_t>{},body,
                                kp.Value(),KeyType::ZBC,extra,emit_error,"SUCCESS: vote to close submitted (the record closes when every payer with money left has voted)");
-    } catch(const std::exception& e){ const int c=last_exit_code(); emit_error(e.what()); return c; }
+    } catch(const std::exception& e){ return fail(emit_error, last_exit_code() != exit_code::INTERNAL ? last_exit_code() : exit_code::USAGE, e.what()); }
 }

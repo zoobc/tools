@@ -6,6 +6,7 @@
 using namespace txc;
 
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
     ToolConfig config;
     config.name = "ZooBC Approve Escrow Tool";
     config.description = "Approve or reject an escrow transaction. The escrow is named by the full "
@@ -16,6 +17,7 @@ int main(int argc, char* argv[]) {
         {"Sender private key", "sender_privkey",    "Sender's private key (64 hex chars)", "", true, nullptr},
         {"Approval decision",  "approval",          "Approval: 0=approve, 1=reject, 2=expire", "", true, nullptr},
         {"Transaction hash",   "transaction_hash",  "Escrowed transaction hash (64 hex chars)", "", true, nullptr},
+        {"Escrowed bytes",     "escrowed_bytes",    "The escrowed transaction's signed bytes (hex): offline, instead of asking the node", "", false, nullptr},
     };
 
     ParsedParams params;
@@ -30,11 +32,10 @@ int main(int argc, char* argv[]) {
         auto sender_kp = derive_zbc_keypair(params.values[0]);
         if (!sender_kp.IsOk()) return fail(emit_error, exit_code::USAGE, sender_kp.GetError().ToString());
 
-        int32_t approval_int = std::stoi(params.values[1]);
+        int32_t approval_int = static_cast<int32_t>(parse_whole_u64(params.values[1], "approval", INT32_MAX));
         if (approval_int < 0 || approval_int > 2) {
             return fail(emit_error, exit_code::USAGE, "Approval must be 0 (approve), 1 (reject), or 2 (expire)");
         }
-        auto approval = static_cast<zoobc::model::EscrowApproval>(approval_int);
 
         // The body carries the escrowed transaction's FULL 32-byte hash (since 2026-09-08). A
         // numeric id is not accepted: an approval that names only 8 bytes cannot be checked by a
@@ -44,8 +45,6 @@ int main(int argc, char* argv[]) {
             return fail(emit_error, exit_code::USAGE, "Transaction hash must be 64 hex characters (the escrowed transaction's SHA3-256 hash)");
         }
 
-        auto body_bytes = TransactionUtil::GetApprovalEscrowBodyBytes(approval, tx_hash);
-
         std::string sender_addr = zoobc::crypto::ZoobcAddress::Encode(sender_kp.Value().public_key, "ZBC");
 
         json extra = {
@@ -54,6 +53,11 @@ int main(int argc, char* argv[]) {
             {"escrow_transaction_hash", params.values[2]},
             {"escrow_transaction_id", TransactionUtil::GetTransactionID(tx_hash)}
         };
+        // Rule escrow_every_kind: the approval of an escrow on a Deferred kind states its effect's size (tx_common.h).
+        std::vector<uint8_t> body_bytes;
+        if (int arc = approval_escrow_body(params, approval_int, tx_hash, params.values.size() > 3 ? params.values[3] : std::string(),
+                                           extra, body_bytes, emit_error); arc != 0)
+            return arc;
 
         std::vector<uint8_t> empty_recipient;
         return run_transaction(

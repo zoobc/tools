@@ -2,6 +2,7 @@
 // Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci
 
 #include "zoobc/crypto/slip10.h"
+#include "zoobc/crypto/quantum_account.h"
 #include <sodium.h>
 #include <openssl/evp.h>
 #include <regex>
@@ -382,7 +383,7 @@ static const char* BIP39_WORDLIST[] = {
     "forget","fork","fortune","forum","forward","fossil","foster","found","fox","fragile",
     "frame","frequent","fresh","friend","fringe","frog","front","frost","frown","frozen",
     "fruit","fuel","fun","funny","furnace","fury","future","gadget","gain","galaxy",
-    "gallery","app","gap","garage","garbage","garden","garlic","garment","gas","gasp",
+    "gallery","game","gap","garage","garbage","garden","garlic","garment","gas","gasp",
     "gate","gather","gauge","gaze","general","genius","genre","gentle","genuine","gesture",
     "ghost","giant","gift","giggle","ginger","giraffe","girl","give","glad","glance",
     "glare","glass","glide","glimpse","globe","gloom","glory","glove","glow","glue",
@@ -570,17 +571,61 @@ Result<std::string> BIP39::GenerateMnemonic(int word_count) {
     return Result<std::string>(mnemonic);
 }
 
-bool BIP39::ValidateMnemonic(const std::string& mnemonic) {
-    // Simplified validation: just check word count
-    std::istringstream ss(mnemonic);
-    int word_count = 0;
-    std::string word;
-    while (ss >> word) {
-        word_count++;
-    }
+int BIP39::WordIndex(const std::string& word) {
+    // Index 761 of this list read "app" until 0.6.3, where the standard English list (and the web wallet, and every
+    // hardware wallet) reads "game". A phrase written then still restores: "app" is read as 761, and the seed is made
+    // from the words as written, so it gives the keys it always gave.
+    if (word == "app") return 761;
+    const char* const* begin = BIP39_WORDLIST;
+    const char* const* end = begin + 2048;
+    const char* const* it = std::lower_bound(begin, end, word,
+                                             [](const char* a, const std::string& b) { return a < b; });
+    return (it != end && word == *it) ? static_cast<int>(it - begin) : -1;
+}
 
-    return word_count == 12 || word_count == 15 || word_count == 18 ||
-           word_count == 21 || word_count == 24;
+Result<void> BIP39::CheckMnemonic(const std::string& mnemonic) {
+    // The seed is PBKDF2 over the phrase exactly as written, so a phrase in any other spelling (a capital, a double
+    // space, a word out of the list, a wrong last word) would silently give another wallet. Refused instead.
+    std::vector<int> indices;
+    size_t start = 0;
+    while (true) {
+        const size_t space = mnemonic.find(' ', start);
+        const std::string word = mnemonic.substr(start, space == std::string::npos ? std::string::npos : space - start);
+        if (word.empty())
+            return Error{ErrorCode::InvalidArgument,
+                         "write the phrase in lower case, words separated by single spaces, nothing before or after"};
+        const int index = WordIndex(word);
+        if (index < 0)
+            return Error{ErrorCode::InvalidArgument, "word " + std::to_string(indices.size() + 1) + " (\"" + word +
+                                                         "\") is not in the BIP-39 English word list"};
+        indices.push_back(index);
+        if (space == std::string::npos) break;
+        start = space + 1;
+    }
+    const size_t n = indices.size();
+    if (n != 12 && n != 15 && n != 18 && n != 21 && n != 24)
+        return Error{ErrorCode::InvalidArgument, "a phrase has 12, 15, 18, 21 or 24 words, not " + std::to_string(n)};
+    // 11 bits a word: the entropy, then its checksum, the first ENT/32 bits of SHA-256(entropy).
+    const size_t total_bits = n * 11, checksum_bits = total_bits / 33, entropy_bytes = (total_bits - checksum_bits) / 8;
+    std::vector<uint8_t> bits(total_bits);
+    for (size_t i = 0; i < n; ++i)
+        for (size_t j = 0; j < 11; ++j) bits[i * 11 + j] = static_cast<uint8_t>((indices[i] >> (10 - j)) & 1);
+    std::vector<uint8_t> entropy(entropy_bytes, 0);
+    for (size_t i = 0; i < entropy_bytes * 8; ++i) entropy[i / 8] = static_cast<uint8_t>(entropy[i / 8] | (bits[i] << (7 - i % 8)));
+    std::array<uint8_t, 32> hash;
+    crypto_hash_sha256(hash.data(), entropy.data(), entropy.size());
+    for (size_t i = 0; i < checksum_bits; ++i)
+        if (bits[entropy_bytes * 8 + i] != ((hash[0] >> (7 - i)) & 1))
+            return Error{ErrorCode::InvalidArgument, "the phrase's checksum does not match: a word is wrong or missing"};
+    return Result<void>();
+}
+
+bool BIP39::ValidateMnemonic(const std::string& mnemonic) {
+    return CheckMnemonic(mnemonic).IsOk();
+}
+
+const char* BIP39::Word(int index) {
+    return (index >= 0 && index < 2048) ? BIP39_WORDLIST[index] : nullptr;
 }
 
 // ZoobcAddress implementation
@@ -594,6 +639,22 @@ uint8_t ZoobcAddress::CalculateChecksum(const std::vector<uint8_t>& public_key) 
     }
     return static_cast<uint8_t>(sum & 0xFF);
 }
+
+namespace {
+// The three checksum bytes of a text form: SHA3-256(payload ‖ prefix). A quantum account's (ZBQ, release 0.7.3) is over its
+// type too: SHA3-256(12000000 ‖ payload ‖ "ZBQ"). Readers made before 0.7.3 take any prefix whose checksum holds for an
+// ordinary account; with the type in it they find a wrong checksum instead, and send nothing to an account without a key.
+std::array<uint8_t, 3> TextChecksum(const std::vector<uint8_t>& payload, const std::string& prefix) {
+    std::vector<uint8_t> m;
+    if (prefix == quantum_account::kTextPrefix) m = {static_cast<uint8_t>(quantum_account::kAccountType), 0, 0, 0};
+    m.insert(m.end(), payload.begin(), payload.end());
+    m.insert(m.end(), prefix.begin(), prefix.end());
+    std::array<uint8_t, 32> hash{};
+    unsigned int n = 0;
+    EVP_Digest(m.data(), m.size(), hash.data(), &n, EVP_sha3_256(), nullptr);
+    return {hash[0], hash[1], hash[2]};
+}
+}  // namespace
 
 std::string ZoobcAddress::Encode(const std::vector<uint8_t>& public_key, const std::string& prefix) {
     if (public_key.size() != 32) {
@@ -616,24 +677,9 @@ std::string ZoobcAddress::Encode(const std::vector<uint8_t>& public_key, const s
     // Copy public key
     std::copy(public_key.begin(), public_key.end(), buffer.begin());
 
-    // Copy prefix (3 bytes)
-    for (int i = 0; i < 3; i++) {
-        buffer[32 + i] = static_cast<uint8_t>(prefix[i]);
-    }
-
-    // Compute SHA3-256 checksum (not SHA-256!)
-    std::array<uint8_t, 32> hash;
-    EVP_MD_CTX* mdctx = EVP_MD_CTX_new();
-    EVP_DigestInit_ex(mdctx, EVP_sha3_256(), nullptr);
-    EVP_DigestUpdate(mdctx, buffer.data(), buffer.size());
-    unsigned int hash_len = 0;
-    EVP_DigestFinal_ex(mdctx, hash.data(), &hash_len);
-    EVP_MD_CTX_free(mdctx);
-
-    // Replace prefix with first 3 bytes of checksum
-    for (int i = 0; i < 3; i++) {
-        buffer[32 + i] = hash[i];
-    }
+    // The last three bytes: the checksum
+    const auto checksum = TextChecksum(public_key, prefix);
+    std::copy(checksum.begin(), checksum.end(), buffer.begin() + 32);
 
     // Encode to Base32 (35 bytes → 56 characters)
     std::string b32_encoded = Base32Encode(buffer);
@@ -648,7 +694,20 @@ std::string ZoobcAddress::Encode(const std::vector<uint8_t>& public_key, const s
     return result;
 }
 
-Result<std::vector<uint8_t>> ZoobcAddress::Decode(const std::string& address) {
+namespace {
+// The three letters an address text begins with, in capitals; separators and white space count for nothing.
+std::string Prefix(const std::string& address) {
+    std::string p;
+    for (char c : address) {
+        if (c == '_' || c == '-' || std::isspace(static_cast<unsigned char>(c))) continue;
+        p += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (p.size() == 3) break;
+    }
+    return p;
+}
+
+// The 32 bytes of an address text of any prefix whose checksum holds.
+Result<std::vector<uint8_t>> DecodeText(const std::string& address) {
     // ZooBC address format: PREFIX_SEG1_SEG2_SEG3_SEG4_SEG5_SEG6_SEG7
     // Canonical form: 66 characters (3 prefix + 1 sep + 56 base32 + 6 seps).
     //
@@ -699,21 +758,7 @@ Result<std::vector<uint8_t>> ZoobcAddress::Decode(const std::string& address) {
         input_checksum[i] = buffer[32 + i];
     }
 
-    // Recompute checksum to validate
-    std::vector<uint8_t> verify_buffer(35);
-    std::copy(public_key.begin(), public_key.end(), verify_buffer.begin());
-    for (int i = 0; i < 3; i++) {
-        verify_buffer[32 + i] = static_cast<uint8_t>(prefix[i]);
-    }
-
-    // Compute SHA3-256 checksum
-    std::array<uint8_t, 32> hash;
-    EVP_MD_CTX* mdctx = EVP_MD_CTX_new();
-    EVP_DigestInit_ex(mdctx, EVP_sha3_256(), nullptr);
-    EVP_DigestUpdate(mdctx, verify_buffer.data(), verify_buffer.size());
-    unsigned int hash_len = 0;
-    EVP_DigestFinal_ex(mdctx, hash.data(), &hash_len);
-    EVP_MD_CTX_free(mdctx);
+    const auto hash = TextChecksum(public_key, prefix);
 
     // Verify checksum
     for (int i = 0; i < 3; i++) {
@@ -724,6 +769,20 @@ Result<std::vector<uint8_t>> ZoobcAddress::Decode(const std::string& address) {
     }
 
     return Result<std::vector<uint8_t>>(std::move(public_key));
+}
+}  // namespace
+
+Result<std::vector<uint8_t>> ZoobcAddress::Decode(const std::string& address) {
+    // 32 bytes say nothing of their kind, and the callers of this make an ordinary account (type 0) of them. A quantum
+    // account's text (ZBQ_, type 18) is therefore not read here: its bytes under type 0 are an account without a key.
+    if (Prefix(address) == quantum_account::kTextPrefix)
+        return Error{ErrorCode::InvalidArgument, "a ZBQ_ address is a quantum account, not a ZBC_ one"};
+    return DecodeText(address);
+}
+
+Result<std::vector<uint8_t>> ZoobcAddress::DecodeAs(const std::string& address, const std::string& prefix) {
+    if (Prefix(address) != prefix) return Error{ErrorCode::InvalidArgument, "not a " + prefix + "_ address"};
+    return DecodeText(address);
 }
 
 bool ZoobcAddress::IsFormatted(const std::string& address, const std::string& prefix) {

@@ -46,6 +46,7 @@ static std::string to_hex(const std::vector<uint8_t>& v) {
 }
 
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
     ToolConfig config;
     config.name = "ZooBC MultiSignature Tool";
     config.description = "Build + submit an N-of-M multisig SendZBC transaction.";
@@ -58,7 +59,7 @@ int main(int argc, char* argv[]) {
         {"Signer private keys",   "signer_privkeys",   "Comma-separated participant keys that sign",   "", true, nullptr},
         {"Recipient",             "recipient",         "Inner SendZBC recipient address",              "", true, nullptr},
         {"Amount",                "amount",            "Inner SendZBC amount (atomic units)",          "", true, nullptr},
-        {"Inner fee",             "inner_fee",         "Inner SendZBC fee (atomic units)",             "10000000", false, nullptr},
+        {"Inner fee",             "inner_fee",         "Inner SendZBC fee (atomic units); empty = the node's price, at least 10000000. A second signer gives the same inner_fee and --timestamp", "", false, nullptr},
     };
 
     ParsedParams params;
@@ -72,28 +73,27 @@ int main(int argc, char* argv[]) {
     try {
         // Submitter keypair (outer type-5 tx sender, pays the multisig fee).
         auto submitter_kp = derive_zbc_keypair(params.values[0]);
-        if (!submitter_kp.IsOk()) { emit_error(submitter_kp.GetError().ToString()); return 1; }
+        if (!submitter_kp.IsOk()) { return fail(emit_error, exit_code::USAGE, submitter_kp.GetError().ToString()); }
 
         // Participants -> full address bytes.
         auto participant_strs = split_csv(params.values[1]);
-        if (participant_strs.size() < 2) { emit_error("Need at least 2 participants"); return 1; }
+        if (participant_strs.size() < 2) { return fail(emit_error, exit_code::USAGE, "Need at least 2 participants"); }
         std::vector<std::vector<uint8_t>> participants;
         for (const auto& p : participant_strs) {
-            auto pr = parse_address(p);
-            if (!pr.IsOk()) { emit_error("Invalid participant address: " + p); return 1; }
+            auto pr = parse_address(p, "", AccountUse::Participates);
+            if (!pr.IsOk()) { return fail(emit_error, exit_code::USAGE, "Invalid participant address: " + p + ": " + pr.GetError().message); }
             participants.push_back(pr.Value().address);
         }
 
-        uint32_t min_sigs = static_cast<uint32_t>(std::stoul(params.values[2]));
+        uint32_t min_sigs = static_cast<uint32_t>(parse_whole_u64(params.values[2], "min_signatures", UINT32_MAX));
         int64_t nonce = whole_param(params.values, 3);
 
         auto signer_key_strs = split_csv(params.values[4]);
-        if (signer_key_strs.empty()) { emit_error("Need at least one signer key"); return 1; }
+        if (signer_key_strs.empty()) { return fail(emit_error, exit_code::USAGE, "Need at least one signer key"); }
 
         auto recipient_result = parse_address(params.values[5]);
-        if (!recipient_result.IsOk()) { emit_error("Invalid recipient: " + recipient_result.GetError().ToString()); return 1; }
+        if (!recipient_result.IsOk()) { return fail(emit_error, exit_code::USAGE, "Invalid recipient: " + recipient_result.GetError().ToString()); }
         int64_t amount = whole_param(params.values, 6);
-        int64_t inner_fee = whole_param(params.values, 7);
 
         // 1. Compute the multisig address from the participants.
         auto multisig_addr = zoobc::transaction::MultisignatureService::GenerateMultisigAddress(
@@ -114,6 +114,9 @@ int main(int argc, char* argv[]) {
         std::vector<uint8_t> inner_sender;
         TransactionUtil::WriteInt32LE(inner_sender, ACCOUNT_TYPE_ZBC);
         inner_sender.insert(inner_sender.end(), multisig_addr.begin(), multisig_addr.end());
+        if (!ensure_signing_context(params.api_url, params.genesis_hex, emit_error)) return last_exit_code();
+        int64_t inner_fee = 0;
+        if (int rc = multisig_inner_fee(params, params.values[7], inner_sender, inner_body, inner_ts, emit_error, inner_fee)) return rc;
         auto inner_unsigned = build_transaction_bytes_multikey(
             1 /*version*/, inner_ts,
             inner_sender,
@@ -127,18 +130,24 @@ int main(int argc, char* argv[]) {
         if (inner_hash_result.IsErr()) { emit_error("Failed to hash inner tx"); return 1; }
         auto inner_hash = inner_hash_result.Value();
 
-        // 4. Each provided participant key signs the CHAIN-BOUND digest of the inner bytes
-        //    (signing v2: SHA3-256("ZBC-TX" ‖ genesis ‖ inner)); inner_hash stays the key the
-        //    chain collects the signatures under.
-        if (!ensure_signing_context(params.api_url, params.genesis_hex, emit_error)) return 1;
-        auto inner_digest_result = signing_digest(inner_unsigned);
+        // 4. Each provided participant key signs what the block the multisig goes into counts (rule
+        //    multisig_participant_tag, asked of the node or stated with --rule, never guessed): from the rule the
+        //    participant digest SHA3-256("ZBC-MSIG" ‖ genesis ‖ multisig address ‖ inner), before it the ordinary
+        //    transaction digest of the inner bytes. inner_hash stays the key the chain collects the signatures under.
+        if (signing_context().version != 2 || signing_context().genesis_hash.size() != 32)
+            return fail(emit_error, exit_code::USAGE, "a multisig participant signature is bound to one chain: it needs the chain's genesis (a node, or --genesis <hex>)");
+        bool participant_tag = false;
+        if (int rc = rule_form(params, "multisig_participant_tag", &participant_tag, emit_error)) return rc;
+        auto inner_digest_result = participant_tag
+            ? zoobc::transaction::MultisignatureService::ParticipantDigest(inner_unsigned, inner_sender, signing_context().genesis_hash)
+            : TransactionUtil::SigningDigest(inner_unsigned, signing_context().genesis_hash);
         if (inner_digest_result.IsErr()) { emit_error("Failed to digest inner tx: " + inner_digest_result.GetError().ToString()); return 1; }
         auto inner_digest = inner_digest_result.Value();
         zoobc::model::SignatureInfo sig_info;
         sig_info.transaction_hash = inner_hash;
         for (const auto& sk : signer_key_strs) {
             auto kp = derive_zbc_keypair(sk);
-            if (!kp.IsOk()) { emit_error("Invalid signer key"); return 1; }
+            if (!kp.IsOk()) { return fail(emit_error, exit_code::USAGE, "Invalid signer key"); }
             auto sig = zoobc::crypto::Signature::Sign(inner_digest, kp.Value().private_key);
             if (sig.IsErr()) { emit_error("Failed to sign inner tx: " + sig.GetError().ToString()); return 1; }
             // Key: hex of the signer's full ZBC account address (4-byte type prefix + pubkey).
@@ -173,7 +182,11 @@ int main(int argc, char* argv[]) {
             {"signers", signer_key_strs.size()},
             {"inner_recipient", recipient_result.Value().display},
             {"inner_amount", amount},
-            {"inner_tx_hash", to_hex(inner_hash)}
+            {"inner_tx_hash", to_hex(inner_hash)},
+            {"inner_fee", inner_fee},
+            {"inner_timestamp", inner_ts},
+            {"digest_form", participant_tag ? "participant" : "transaction"},
+            {participant_tag ? "participant_digest" : "transaction_digest", to_hex(inner_digest)}
         };
 
         std::vector<uint8_t> empty_recipient;
@@ -185,10 +198,8 @@ int main(int argc, char* argv[]) {
             submitter_kp.Value(),
             KeyType::ZBC,
             extra, emit_error,
-            "SUCCESS: MultiSignature transaction submitted!");
+            "SUCCESS: MultiSignature transaction submitted!",
+            json{{"inner_fee", inner_fee}, {"inner_timestamp", inner_ts}, {"inner_tx_hash", to_hex(inner_hash)}});
 
-    } catch (const std::exception& e) {
-        emit_error(e.what());
-        return 1;
-    }
+    } catch (const std::exception& e) { return fail(emit_error, exit_code::USAGE, e.what()); }
 }

@@ -2,6 +2,7 @@
 // Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci
 
 #include "zoobc/crypto/address_decode.h"
+#include "zoobc/crypto/quantum_account.h"
 
 #include <algorithm>
 #include <cctype>
@@ -107,7 +108,7 @@ bool zbcPrefixIs(const std::string& a, const char* p) {
 bool looksZbc(const std::string& a) {
     if (a.size() > 4 && zbcSeparator(a[3])) return true;
     const std::string n = zbcSignificant(a);
-    if (n.size() != 59 || !(n.compare(0, 3, "ZBC") == 0 || n.compare(0, 3, "ZBS") == 0)) return false;
+    if (n.size() != 59 || !(n.compare(0, 3, "ZBC") == 0 || n.compare(0, 3, "ZBS") == 0 || n.compare(0, 3, quantum_account::kTextPrefix) == 0)) return false;
     static const char* kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
     for (size_t i = 3; i < n.size(); i++)
         if (n[i] == '\0' || std::strchr(kAlphabet, n[i]) == nullptr) return false;
@@ -115,11 +116,14 @@ bool looksZbc(const std::string& a) {
 }
 
 Result<DecodedAddress> zbcForm(const std::string& a) {
-    auto dec = ZoobcAddress::Decode(a);
+    const bool quantum = zbcPrefixIs(a, quantum_account::kTextPrefix);
+    auto dec = quantum ? ZoobcAddress::DecodeAs(a, quantum_account::kTextPrefix) : ZoobcAddress::Decode(a);
     if (dec.IsErr()) return Error{ErrorCode::ValidationError, "invalid ZooBC address checksum"};
     // ZBS_ is a DataSet object's own fundable address: type 10, so a transfer credits the dataset's
     // storage balance rather than a same-bytes ordinary account.
-    const int32_t type = zbcPrefixIs(a, "ZBS") ? AT::ACCOUNT_TYPE_DATASET : AT::ACCOUNT_TYPE_ZBC;
+    // ZBQ_ is an account that signs with Ed25519 and ML-DSA-44 (type 18, release 0.7.3).
+    const int32_t type = zbcPrefixIs(a, "ZBS") ? AT::ACCOUNT_TYPE_DATASET
+                       : quantum ? AT::ACCOUNT_TYPE_QUANTUM : AT::ACCOUNT_TYPE_ZBC;
     return DecodedAddress{withType(type, dec.Value()), type, type == AT::ACCOUNT_TYPE_DATASET ? "dataset" : "zoobc"};
 }
 
@@ -159,6 +163,8 @@ std::string AccountTypeName(int32_t t) {
         case AT::ACCOUNT_TYPE_RIPPLE:      return "Ripple";
         case AT::ACCOUNT_TYPE_TRON:        return "Tron";
         case AT::ACCOUNT_TYPE_TEZOS:       return "Tezos";
+        case AT::ACCOUNT_TYPE_NODE:        return "Node";
+        case AT::ACCOUNT_TYPE_QUANTUM:     return "Quantum";
         default:                           return "type " + std::to_string(t);
     }
 }
@@ -195,7 +201,7 @@ static bool bech32_plain_decode(const std::string& in, std::string& hrp_out, std
 // The chain an account type is written in, for a hint the detected address must agree with.
 static AddressChain ChainOfType(int32_t t) {
     switch (t) {
-        case AT::ACCOUNT_TYPE_ZBC:        return AddressChain::ZooBC;
+        case AT::ACCOUNT_TYPE_ZBC: case AT::ACCOUNT_TYPE_QUANTUM: return AddressChain::ZooBC;
         case AT::ACCOUNT_TYPE_DATASET:    return AddressChain::DataSet;
         case AT::ACCOUNT_TYPE_BTC: case AT::ACCOUNT_TYPE_BTC_P2PKH: case AT::ACCOUNT_TYPE_BTC_P2SH:
         case AT::ACCOUNT_TYPE_BTC_P2WPKH: case AT::ACCOUNT_TYPE_BTC_P2WSH: case AT::ACCOUNT_TYPE_BTC_P2TR:
@@ -259,6 +265,28 @@ Result<DecodedAddress> DecodeAddress(const std::string& input, AddressChain hint
 }
 
 static Result<DecodedAddress> DetectAddress(const std::string& a) {
+    // A text that begins like one form's address and is refused as it (bech32 "bc1"/"tb1"/"bcrt1" in any case, Cardano
+    // "addr1"/"ADDR1", Tron "T" and 34 characters, Ripple "r" and 25 to 35, Tezos "tz1") is not refused yet: it goes on
+    // to the forms below that carry a checksum (Tron, Ripple, Tezos, Polkadot SS58), and is the address of the one that
+    // reads it. A Tron address can begin "TB1" (about 1 in 1,500) and a Polkadot address of SS58 prefix 1, 4, 5 or 8 can
+    // begin with any of those prefixes; until 0.7.0 both were refused here as a broken Bitcoin or Cardano address, so
+    // their holders could not be paid. The forms with no checksum (Solana's base58 of 32 bytes, 64 hex) are NOT tried for
+    // such a text: a "bc1…" or "addr1…" address with a mistake AFTER its first three characters, if it comes to 43
+    // characters, is base58 of 32 bytes about one time in twelve, and reading it as a Solana key would pay a key nobody
+    // holds. A mistake IN the first three characters breaks the beginning ("hbc1q…", "bbc1q…": 1 in 13 inserts, 1 in 17
+    // doublings, 1 in 4 for upper-case "BC1Q…" were read as Solana before 0.7.0): the one-case rule catches it, because
+    // bech32 is written in one case and a real Solana key practically never is: a text whose letters are all lower or all
+    // upper case but for at most one (an inserted letter of the other case: "Hbc1q…") is never read as a Solana key here
+    // (0 of 2,000,000 random Solana keys is so written; about 5 in 10^10 would be). Both kinds of Solana key (one that
+    // begins so, about 1 in 26,000; one in one case) are read with the chain named (--chain solana). 64 hex is never an
+    // account to DecodeAccountAddress without the chain named ZooBC, and the API and the archival take hex as stored
+    // bytes before this decoder. Two forms read one text only once: an upper-case regtest P2WPKH
+    // (BCRT1Q…) with no "0" is also base58 of 32 bytes, and is Bitcoin, read first and checked by its checksum; every
+    // other form's bytes have their own length and version (docs/ADDRESS_FORMAT.md, "Which form a text is"; test
+    // AddressForms).
+    std::string refusal;   // the sentences of the forms the text began like and that refused it, in order
+    auto refused = [&refusal](const std::string& why) { refusal += (refusal.empty() ? "" : "; ") + why; };
+
     // ---- Ethereum: 0x + 40 hex ---------------------------------------------------------------
     if (a.size() == 42 && a[0] == '0' && (a[1] == 'x' || a[1] == 'X') && isHex(a.substr(2), 40))
         return DecodedAddress{withType(AT::ACCOUNT_TYPE_ETH, hexBytes(a.substr(2))), AT::ACCOUNT_TYPE_ETH, "ethereum"};
@@ -273,15 +301,18 @@ static Result<DecodedAddress> DetectAddress(const std::string& a) {
             low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(a[i]))));
         if (low.rfind("bc1", 0) == 0 || low.rfind("tb1", 0) == 0 || low.rfind("bcrt1", 0) == 0) {
             auto d = Bech32SegwitDecode(a);
-            if (d.IsErr()) return Error{ErrorCode::ValidationError, "invalid Bitcoin bech32 address"};
-            const auto& v = d.Value();
-            if (v.witness_version == 0 && v.program.size() == 20)
-                return DecodedAddress{withType(AT::ACCOUNT_TYPE_BTC_P2WPKH, v.program), AT::ACCOUNT_TYPE_BTC_P2WPKH, "bitcoin-p2wpkh"};
-            if (v.witness_version == 0 && v.program.size() == 32)
-                return DecodedAddress{withType(AT::ACCOUNT_TYPE_BTC_P2WSH, v.program), AT::ACCOUNT_TYPE_BTC_P2WSH, "bitcoin-p2wsh"};
-            if (v.witness_version == 1 && v.program.size() == 32)
-                return DecodedAddress{withType(AT::ACCOUNT_TYPE_BTC_P2TR, v.program), AT::ACCOUNT_TYPE_BTC_P2TR, "bitcoin-taproot"};
-            return Error{ErrorCode::ValidationError, "unsupported Bitcoin witness program"};
+            if (d.IsErr()) {
+                refused("invalid Bitcoin bech32 address");
+            } else {
+                const auto& v = d.Value();
+                if (v.witness_version == 0 && v.program.size() == 20)
+                    return DecodedAddress{withType(AT::ACCOUNT_TYPE_BTC_P2WPKH, v.program), AT::ACCOUNT_TYPE_BTC_P2WPKH, "bitcoin-p2wpkh"};
+                if (v.witness_version == 0 && v.program.size() == 32)
+                    return DecodedAddress{withType(AT::ACCOUNT_TYPE_BTC_P2WSH, v.program), AT::ACCOUNT_TYPE_BTC_P2WSH, "bitcoin-p2wsh"};
+                if (v.witness_version == 1 && v.program.size() == 32)
+                    return DecodedAddress{withType(AT::ACCOUNT_TYPE_BTC_P2TR, v.program), AT::ACCOUNT_TYPE_BTC_P2TR, "bitcoin-taproot"};
+                refused("unsupported Bitcoin witness program");
+            }
         }
     }
 
@@ -300,14 +331,61 @@ static Result<DecodedAddress> DetectAddress(const std::string& a) {
         // Not a valid Bitcoin address — fall through. A 32-byte Solana key can start with 1 or 3.
     }
 
-    // ---- Cardano: plain bech32 "addr", 0x61 enterprise header + 28-byte blake2b-224 key hash ---
-    if (a.size() > 5 && (a.compare(0, 5, "addr1") == 0 || a.compare(0, 5, "ADDR1") == 0)) {
-        // A REAL Cardano enterprise address: 0x61 header + blake2b-224(key). The 28-byte hash IS the
-        // account payload, so a Cardano user's own address is their ZooBC account.
-        std::string hrp; std::vector<uint8_t> bytes;
-        if (bech32_plain_decode(a, hrp, bytes) && hrp == "addr" && bytes.size() == 29 && bytes[0] == 0x61)
-            return DecodedAddress{withType(AT::ACCOUNT_TYPE_CARDANO, {bytes.begin() + 1, bytes.end()}), AT::ACCOUNT_TYPE_CARDANO, "cardano"};
-        return Error{ErrorCode::ValidationError, "invalid Cardano address (expected a mainnet enterprise addr1… address)"};
+    // ---- Cardano: plain bech32 "addr"; the account is the 28-byte blake2b-224 hash of the payment key ----------
+    // An enterprise address (header 0x61: payment key, main network) is that hash and nothing else. A base address
+    // (headers 0x01 and 0x21: payment key, then a stake key or a stake script; what Cardano's own wallets show,
+    // addr1q…/addr1y…) carries the same payment key hash and a stake part, which holds no money: it is read as the
+    // SAME account, the enterprise address of its payment key (written addr1v…). Every other kind names no key that
+    // could sign, or another network, and is refused with a sentence that names it. (A transaction carries typed
+    // account bytes, not address text; a base address is over 100 characters, so no 64-byte token name is one.)
+    //
+    // Release 0.6.3 decided only text that starts with "addr1" or "ADDR1" here; anything else went on to the detectors
+    // below (a 43-character "stake1222…" is a Solana key to them). Text this release recognises as Cardano by a wider
+    // prefix (a testnet or reward address, "addr1" in mixed case) goes on too, and its sentence is given only when
+    // nothing below reads it (cardano_note, at the end): an address parameter reads every text 0.6.3 read as an address
+    // the same way, and a real reward or testnet address still gets its sentence. (Consensus does not read this decoder:
+    // rules token_name_not_address and bridge_withdrawal_credit read release 0.6.3's copy, util/address_text_063.h.)
+    std::string cardano_note;
+    {
+        std::string low;
+        for (size_t i = 0; i < std::min<size_t>(11, a.size()); i++)
+            low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(a[i]))));
+        const bool decided_in_063 = a.size() > 5 && (a.compare(0, 5, "addr1") == 0 || a.compare(0, 5, "ADDR1") == 0);
+        if (low.rfind("addr_test1", 0) == 0)
+            cardano_note = "a Cardano testnet address: the account is the main network's addr1… address of the same key";
+        else if (low.rfind("stake1", 0) == 0 || low.rfind("stake_test1", 0) == 0)
+            cardano_note = "a Cardano reward (stake) address: it holds no payment key, so it names no account";
+        else if (!decided_in_063 && a.size() > 5 && low.rfind("addr1", 0) == 0)
+            cardano_note = "invalid Cardano address (a typo or a wrong checksum)";
+        if (decided_in_063) {
+            auto cardano = [&]() -> Result<DecodedAddress> {
+                std::string hrp; std::vector<uint8_t> bytes;
+                if (!bech32_plain_decode(a, hrp, bytes) || hrp != "addr" || bytes.empty())
+                    return Error{ErrorCode::ValidationError, "invalid Cardano address (a typo or a wrong checksum)"};
+                const uint8_t kind = bytes[0] >> 4, network = bytes[0] & 0x0f;
+                if (network != 1)
+                    return Error{ErrorCode::ValidationError, "a Cardano address of another network than the main network (network id " +
+                                                                 std::to_string(network) + ")"};
+                const bool enterprise = kind == 6 && bytes.size() == 29, base = (kind == 0 || kind == 2) && bytes.size() == 57;
+                if (enterprise || base)
+                    return DecodedAddress{withType(AT::ACCOUNT_TYPE_CARDANO, {bytes.begin() + 1, bytes.begin() + 29}), AT::ACCOUNT_TYPE_CARDANO,
+                                          base ? "cardano-base" : "cardano"};
+                if (kind == 1 || kind == 3)
+                    return Error{ErrorCode::ValidationError, "a Cardano base address whose payment part is a script: no key signs for it"};
+                if (kind == 4)
+                    return Error{ErrorCode::ValidationError, "a Cardano pointer address: give the base (addr1q…) or enterprise (addr1v…) address of the payment key"};
+                if (kind == 5)
+                    return Error{ErrorCode::ValidationError, "a Cardano pointer address of a script: no key signs for it"};
+                if (kind == 7)
+                    return Error{ErrorCode::ValidationError, "a Cardano enterprise address of a script: no key signs for it"};
+                if (kind == 14 || kind == 15)
+                    return Error{ErrorCode::ValidationError, "a Cardano reward (stake) address: it holds no payment key, so it names no account"};
+                return Error{ErrorCode::ValidationError, "invalid Cardano address (a header or a length no Cardano address has)"};
+            };
+            auto c = cardano();
+            if (c.IsOk()) return c;
+            refused(c.GetError().message);
+        }
     }
 
     // ---- Tron: base58check, 0x41 + 20-byte Keccak address ------------------------------------
@@ -315,7 +393,7 @@ static Result<DecodedAddress> DetectAddress(const std::string& a) {
         auto body = b58check(a);
         if (body.size() == 21 && body[0] == 0x41)
             return DecodedAddress{withType(AT::ACCOUNT_TYPE_TRON, {body.begin()+1, body.end()}), AT::ACCOUNT_TYPE_TRON, "tron"};
-        return Error{ErrorCode::ValidationError, "invalid Tron address"};
+        refused("invalid Tron address");
     }
 
     // ---- Ripple: base58check (ripple alphabet upstream), 0x00 + 20-byte HASH160 ---------------
@@ -323,7 +401,7 @@ static Result<DecodedAddress> DetectAddress(const std::string& a) {
         auto body = b58check(rippleToBitcoinAlphabet(a));
         if (body.size() == 21 && body[0] == 0x00)
             return DecodedAddress{withType(AT::ACCOUNT_TYPE_RIPPLE, {body.begin()+1, body.end()}), AT::ACCOUNT_TYPE_RIPPLE, "ripple"};
-        return Error{ErrorCode::ValidationError, "invalid Ripple address"};
+        refused("invalid Ripple address");
     }
 
     // ---- Tezos: base58check tz1 + 20-byte blake2b-160 key hash --------------------------------
@@ -333,7 +411,7 @@ static Result<DecodedAddress> DetectAddress(const std::string& a) {
         auto body = b58check(a);
         if (body.size() == 23 && body[0] == 0x06 && body[1] == 0xa1 && body[2] == 0x9f)
             return DecodedAddress{withType(AT::ACCOUNT_TYPE_TEZOS, {body.begin()+3, body.end()}), AT::ACCOUNT_TYPE_TEZOS, "tezos"};
-        return Error{ErrorCode::ValidationError, "invalid Tezos address"};
+        refused("invalid Tezos address");
     }
 
     // ---- Polkadot SS58: checked BEFORE bare Solana, because it carries a checksum -------------
@@ -344,64 +422,99 @@ static Result<DecodedAddress> DetectAddress(const std::string& a) {
     }
 
     // ---- Solana: plain base58 of a 32-byte ed25519 key, no checksum ---------------------------
-    if (a.size() >= 32 && a.size() <= 44) {
+    // Never read from text that begins like another form's address and was refused as it (see `refusal` above), nor
+    // from a text in one case but for at most one letter (see above: a mistyped bech32 address), unless the chain is named.
+    if (refusal.empty() && a.size() >= 32 && a.size() <= 44) {
         bool ok = false; auto d = Base58Decode(a, ok);
-        if (ok && d.size() == 32)
-            return DecodedAddress{withType(AT::ACCOUNT_TYPE_SOLANA, d), AT::ACCOUNT_TYPE_SOLANA, "solana"};
+        if (ok && d.size() == 32) {
+            size_t lower = 0, upper = 0;
+            for (char c : a) { lower += (c >= 'a' && c <= 'z'); upper += (c >= 'A' && c <= 'Z'); }
+            if (std::min(lower, upper) > 1)
+                return DecodedAddress{withType(AT::ACCOUNT_TYPE_SOLANA, d), AT::ACCOUNT_TYPE_SOLANA, "solana"};
+            refused("read as a Solana key only with the chain named (--chain solana): a Solana key is written in upper and "
+                    "lower case letters, and this text is in one case (but for at most one letter), as a mistyped Bitcoin "
+                    "bech32 address is");
+        }
     }
 
-    // ---- Raw 64-hex public key → an ordinary ZooBC account -----------------------------------
-    if (isHex(a, 64))
+    // ---- Raw 64-hex public key → an ordinary ZooBC account (no checksum either: the same) -------
+    if (refusal.empty() && isHex(a, 64))
         return DecodedAddress{withType(AT::ACCOUNT_TYPE_ZBC, hexBytes(a)), AT::ACCOUNT_TYPE_ZBC, "zoobc"};
+    if (!refusal.empty()) return Error{ErrorCode::ValidationError, refusal};
+
+    // ---- Cardano Byron (legacy, base58 of CBOR [tag 24 payload, crc]): no Shelley key account ----------------------
+    {
+        bool ok = false; auto raw = Base58Decode(a, ok);
+        if (ok && raw.size() > 40 && raw[0] == 0x82 && raw[1] == 0xd8 && raw[2] == 0x18)
+            return Error{ErrorCode::ValidationError, "a Cardano Byron (legacy) address: give the Shelley address (addr1…) of the account"};
+    }
+    if (!cardano_note.empty()) return Error{ErrorCode::ValidationError, cardano_note};
 
     return Error{ErrorCode::ValidationError,
-                 "unrecognised address. Supported: ZooBC (ZBC_/ZBS_), Bitcoin, Ethereum, Solana, "
+                 "unrecognised address. Supported: ZooBC (ZBC_/ZBQ_/ZBS_), Bitcoin, Ethereum, Solana, "
                  "Polkadot, Cardano, Ripple, Tron, Tezos. Use --chain to force one."};
 }
 
-std::string BridgeDestinationProblem(const std::string& chain, const std::string& destination) {
-    if (destination.empty()) return "the withdrawal names no destination";
-    for (char c : destination)
-        if (c < 0x21 || c > 0x7e || c == '|')
-            return "a destination is printable ASCII with no space and no '|'";
-    std::string name;
-    for (char c : chain) name.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    if (ParseAddressChain(name) == AddressChain::Ethereum || name == "bsc") {
-        const bool prefixed = destination.size() > 2 && destination[0] == '0' && (destination[1] == 'x' || destination[1] == 'X');
-        const std::string digits = prefixed ? destination.substr(2) : destination;
-        if (!isHex(digits, 40))
-            return "an Ethereum destination is 0x and 40 hex digits (a 20-byte address)";
-        // EIP-55: letters in both cases are a checksum (a letter is upper case where the matching nibble of
-        // keccak256 of the lower-case hex is 8 or more); all lower or all upper case is plain hex, with none.
-        bool has_lower = false, has_upper = false;
-        for (char c : digits) { has_lower = has_lower || (c >= 'a' && c <= 'f'); has_upper = has_upper || (c >= 'A' && c <= 'F'); }
-        if (has_lower && has_upper) {
-            std::string low;
-            for (char c : digits) low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-            auto hash = Hash::Keccak256(std::vector<uint8_t>(low.begin(), low.end()));
-            if (hash.IsErr() || hash.Value().size() < 20) return "the Ethereum destination's EIP-55 checksum could not be computed";
-            for (size_t i = 0; i < 40; ++i) {
-                const char c = digits[i];
-                if (!std::isalpha(static_cast<unsigned char>(c))) continue;
-                const uint8_t nibble = (i % 2 == 0) ? (hash.Value()[i / 2] >> 4) : (hash.Value()[i / 2] & 0x0f);
-                if ((nibble >= 8) != (c >= 'A' && c <= 'F'))
-                    return "the Ethereum destination is in mixed case, so it carries an EIP-55 checksum, and the checksum "
-                           "does not match: a character is wrong";
-            }
-        }
-        return "";
+namespace {
+// EIP-55: letters in both cases are a checksum (a letter is upper case where the matching nibble of keccak256 of the
+// lower-case hex is 8 or more); all lower or all upper case is plain hex, with none. True when `digits` (40 hex) is in
+// mixed case and the checksum does not match.
+bool MixedCaseChecksumFails(const std::string& digits) {
+    bool has_lower = false, has_upper = false;
+    for (char c : digits) { has_lower = has_lower || (c >= 'a' && c <= 'f'); has_upper = has_upper || (c >= 'A' && c <= 'F'); }
+    if (!has_lower || !has_upper) return false;
+    std::string low;
+    for (char c : digits) low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    auto hash = Hash::Keccak256(std::vector<uint8_t>(low.begin(), low.end()));
+    if (hash.IsErr() || hash.Value().size() < 20) return true;
+    for (size_t i = 0; i < digits.size() && i < 40; ++i) {
+        const char c = digits[i];
+        if (!std::isalpha(static_cast<unsigned char>(c))) continue;
+        const uint8_t nibble = (i % 2 == 0) ? (hash.Value()[i / 2] >> 4) : (hash.Value()[i / 2] & 0x0f);
+        if ((nibble >= 8) != (c >= 'A' && c <= 'F')) return true;
     }
-    if (ParseAddressChain(name) == AddressChain::Bitcoin) {
-        if (BitcoinSignature::DecodeAddressWithType(destination).IsErr())
-            return "a Bitcoin destination is a Bitcoin address with a valid checksum (1..., 3..., bc1...)";
-        return "";
+    return false;
+}
+}  // namespace
+
+Result<DecodedAddress> DecodeAccountAddress(const std::string& input, AddressChain hint) {
+    std::string a = input;
+    a.erase(0, a.find_first_not_of(" \t\r\n"));
+    if (auto e = a.find_last_not_of(" \t\r\n"); e != std::string::npos) a.erase(e + 1);
+    auto refuse = [](const std::string& why) { return Error{ErrorCode::InvalidArgument, why}; };
+    // A ZooBC form names an account only under ZBC (an account), ZBS (a dataset's address) or ZNK (the own account of the
+    // node with that key hash: type 17, which receives nothing). Every prefix carries the same checksum, so a transaction id or a machine key decoded as 32 bytes of
+    // an ordinary account that no key holds, or that pays a machine instead of its owner.
+    const bool zooBC_hint = hint == AddressChain::ZooBC || hint == AddressChain::DataSet;
+    if ((hint == AddressChain::Auto || zooBC_hint) && looksZbc(a)) {
+        const std::string n = zbcSignificant(a);
+        const std::string prefix = n.substr(0, 3);
+        if (prefix == "ZTX") return refuse("ZTX_ is a transaction id, not an account");
+        if (prefix == "ZBG") return refuse("ZBG_ is a gateway's machine key, not an account: pay its owner's ZBC_ address");
+        if (prefix == "ZBR") return refuse("ZBR_ is a relay's machine key, not an account: pay its owner's ZBC_ address");
+        if (prefix != "ZBC" && prefix != quantum_account::kTextPrefix && prefix != "ZBS" && prefix != "ZNK")
+            return refuse("the prefix " + prefix + "_ names no account (accounts are ZBC_ and ZBQ_, datasets ZBS_, node keys ZNK_)");
     }
-    if (ParseAddressChain(name) == AddressChain::Solana) {
-        bool ok = false;
-        if (Base58Decode(destination, ok).size() != 32 || !ok) return "a Solana destination is the base58 form of a 32-byte key";
-        return "";
+    if ((hint == AddressChain::Auto || zooBC_hint) && looksZbc(a) && zbcSignificant(a).substr(0, 3) == "ZNK") {
+        auto named = DecodeAddress(a, hint);
+        if (named.IsErr() || named.Value().account_type != AT::ACCOUNT_TYPE_ZBC) return named;
+        const std::vector<uint8_t> key_hash(named.Value().address.begin() + 4, named.Value().address.end());
+        return DecodedAddress{withType(AT::ACCOUNT_TYPE_NODE, key_hash), AT::ACCOUNT_TYPE_NODE, "zoobc"};
     }
-    return "";
+    // 64 hex characters are a key or a hash: read as the account of that key only when the chain is said to be ZooBC.
+    if (isHex(a, 64)) {
+        if (hint == AddressChain::ZooBC)
+            return DecodedAddress{withType(AT::ACCOUNT_TYPE_ZBC, hexBytes(a)), AT::ACCOUNT_TYPE_ZBC, "zoobc"};
+        if (hint == AddressChain::Auto)
+            return refuse("64 hex characters are a key or a hash, not an address: write the ZBC_ form, or say the chain "
+                          "is ZooBC to pay the account of that key");
+    }
+    // An Ethereum address in mixed case carries its own checksum (EIP-55); one wrong character is caught here.
+    if ((hint == AddressChain::Auto || hint == AddressChain::Ethereum) && a.size() == 42 && a[0] == '0' &&
+        (a[1] == 'x' || a[1] == 'X') && isHex(a.substr(2), 40) && MixedCaseChecksumFails(a.substr(2)))
+        return refuse("the Ethereum address is in mixed case, so it carries an EIP-55 checksum, and the checksum does "
+                      "not match: a character is wrong");
+    return DecodeAddress(a, hint);
 }
 
 }  // namespace crypto

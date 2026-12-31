@@ -2,7 +2,7 @@
 // Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci
 
 #pragma once
-// sr25519 (Schnorrkel) signature VERIFICATION for Polkadot/Substrate accounts (account type 12).
+// sr25519 (Schnorrkel) signature VERIFICATION for Polkadot/Substrate accounts (account type 12), and a signer for the tools.
 // A faithful C++ port of the relevant parts of paritytech/schnorrkel + dalek's merlin:
 //   - Keccak-f[1600]  (STROBE permutation)
 //   - STROBE-128      (merlin/src/strobe.rs)
@@ -24,6 +24,14 @@ bool Sr25519Verify(const std::vector<uint8_t>& public_key,
                    const std::vector<uint8_t>& context,
                    const std::vector<uint8_t>& message,
                    const std::vector<uint8_t>& signature);
+
+// Sign `message` under signing `context` with the 32-byte secret scalar of the sr25519 key whose public key is
+// `public_key`: the same transcript Sr25519Verify reads, a fresh random nonce. 64 bytes (R‖s, the schnorrkel marker
+// bit set), or empty when an input has the wrong size. For the tools (zbc-send --dot); the node only verifies.
+std::vector<uint8_t> Sr25519Sign(const std::vector<uint8_t>& secret_scalar,
+                                 const std::vector<uint8_t>& public_key,
+                                 const std::vector<uint8_t>& context,
+                                 const std::vector<uint8_t>& message);
 
 }  // namespace crypto
 }  // namespace zoobc

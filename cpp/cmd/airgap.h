@@ -24,11 +24,25 @@
 #ifndef ZOOBC_TOOLS_AIRGAP_H
 #define ZOOBC_TOOLS_AIRGAP_H
 
+#include "zoobc/crypto/quantum_account.h"
 #include "tx_common.h"
+#include "zoobc/common/file_write.h"
 #include "zoobc/transaction/batch_rules.h"
+#include "zoobc/transaction/block_lines.h"
+#include "zoobc/transaction/account_group.h"
+#include "zoobc/transaction/app_rules.h"
+#include "zoobc/transaction/escrow_request_rules.h"
+#include "zoobc/transaction/longevity_rules.h"
+#include "zoobc/transaction/multisignature_service.h"
+#include "zoobc/transaction/node_ownership.h"
+#include "zoobc/transaction/registry_key_proof.h"
+#include "zoobc/transaction/release_wait.h"
+#include "zoobc/transaction/schedule_rules.h"
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
+#include <set>
 #ifndef _WIN32
 #include <termios.h>
 #include <unistd.h>
@@ -48,6 +62,12 @@ inline constexpr uint32_t DEFAULT_EXPIRY = 86400;
 // sign-tx fills it with the same key that signs the transaction (see fill_wallet_notice).
 inline constexpr const char* WALLET_NOTICE_PROPERTY = "wallet.release";
 inline constexpr const char* WALLET_NOTICE_TAG = "ZBC-UPDATE-NOTICE-v1";
+
+// An error's words as a terminal and a log may carry them: nothing that was typed and may be a key, no control bytes.
+inline std::string said(const std::string& s) { return escape_text(without_typed_keys(s), true); }
+// A file's name inside a refusal: what was typed is taken out before the name is escaped, never after (an escaped line
+// break or tab splits a key in two halves that are each too short to be seen as one).
+inline std::string named(const std::string& s) { return shown(without_typed_keys(s)); }
 
 // A refusal carrying the exit code the command leaves with.
 struct Refusal : std::runtime_error {
@@ -117,9 +137,9 @@ inline const std::map<uint32_t, std::string>& type_names() {
         {41,"SubmitStorageProof"},{42,"TransferDataset"},{43,"SetDatasetPolicy"},{44,"AcceptDataset"},{45,"DeleteDataset"},
         {46,"RegisterArchival"},{47,"UnregisterArchival"},{48,"RegisterRelay"},{49,"UnregisterRelay"},{50,"SetTransactPolicy"},
         {51,"SetConsensusParam"},{52,"FundLongevity"},{53,"CancelLongevity"},{54,"SetSplitPolicy"},{55,"LinkAccount"},{56,"UnlinkAccount"},
-        {57,"SetMemberPermissions"},{58,"TransferGroupControl"},{59,"QueueAttendance"},{60,"EquivocationReport"},{61,"RollCall"},{62,"SpineEquivocationReport"},
+        {57,"SetMemberPermissions"},{58,"TransferGroupControl"},{59,"QueueAttendance"},{60,"EquivocationReport"},{61,"RollCall"},{62,"SpineEquivocationReport"},{63,"CreateVoucher"},{64,"ClaimVoucher"},{65,"ExtendVoucher"},{66,"SetBlockLines"},{68,"ApproveEscrowWhen"},{69,"DeclareSource"},{70,"OfferReplyAllowance"},{71,"AllowanceReply"},
         {257,"SendZBCBatch"},{258,"NodeRegistrationUpdate"},{259,"RemoveAccountDataset"},{260,"EscrowRequest"},{262,"LiquidPaymentStop"},
-        {263,"FeeVoteReveal"},{264,"DFSUpdateFile"},{267,"TransferTokenBatch"},{296,"FundStoredFile"},{297,"SubmitStorageProofBatch"},
+        {263,"FeeVoteReveal"},{264,"DFSUpdateFile"},{267,"TransferTokenBatch"},{278,"PlaceStopOrder"},{296,"FundStoredFile"},{297,"SubmitStorageProofBatch"},
         {309,"CloseLongevity"},{514,"RemoveNodeRegistration"},{516,"DeclineEscrowRequest"},{520,"DFSDeleteFile"},{770,"ClaimNodeRegistration"},
     };
     return m;
@@ -136,9 +156,20 @@ inline std::string account(const std::vector<uint8_t>& a) {
     const int32_t type = (int32_t)((uint32_t)a[0] | ((uint32_t)a[1] << 8) | ((uint32_t)a[2] << 16) | ((uint32_t)a[3] << 24));
     const std::vector<uint8_t> p(a.begin() + 4, a.end());
     if (type == TU::ACCOUNT_TYPE_ZBC && p.size() == 32) return zoobc::crypto::ZoobcAddress::Encode(p, "ZBC");
+    if (const std::string quantum = zoobc::crypto::quantum_account::AddressText(a); !quantum.empty()) return quantum;
     if (type == TU::ACCOUNT_TYPE_DATASET && p.size() == 32) return zoobc::crypto::ZoobcAddress::Encode(p, "ZBS");
     if (type == TU::ACCOUNT_TYPE_ETH && p.size() == 20) return zoobc::crypto::EthereumSignature::ToChecksumAddress(p);
+    if (type == TU::ACCOUNT_TYPE_NODE && p.size() == 32) return "node " + zoobc::crypto::ZoobcAddress::Encode(p, "ZNK");   // the node's own account
     return zoobc::crypto::AccountTypeName(type) + " account " + hexs(p);
+}
+
+// A node as its operator reads it (zoobc-node --show-node-key): the ZNK_ name of its key hash, and the kind of a whole key.
+inline std::string node_name(const std::vector<uint8_t>& key_hash) {
+    return key_hash.size() == 32 ? zoobc::crypto::ZoobcAddress::Encode(key_hash, "ZNK") : "malformed " + hexs(key_hash);
+}
+inline std::string node_key_type(const std::vector<uint8_t>& typed_key) {
+    auto k = zoobc::crypto::NodePublicKey::FromTyped(typed_key);
+    return k.IsOk() ? zoobc::crypto::NodeKeyTypeWord(k.Value().Type()) : "unknown";
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -181,6 +212,59 @@ inline std::string order_flags(uint8_t f) {
 }
 inline std::string unix_or(int64_t t, const char* zero) { return t == 0 ? std::string(zero) : utc(t); }
 
+// The window a block may carry the transaction in after its timestamp: its stated expiry (version 3), else the
+// hour (TransactionUtil::ExpiryWindow).
+inline int64_t expiry_window(const zoobc::model::Transaction& tx) {
+    return (tx.version >= 3 && tx.expiry > 0) ? static_cast<int64_t>(tx.expiry) : 3600;
+}
+
+// The last second a transaction INSIDE a MultiSignature may be used, where its kind has one: the release authority's
+// four kinds (MultisignatureService::ReleaseInnerTimeProblem). expiry_window above is not read for an inner transaction:
+// the chain applies it to the transaction a block carries, the wrapper.
+inline std::optional<int64_t> inner_end_time(const zoobc::model::Transaction& it) {
+    switch (it.transaction_type) {
+        case zoobc::TransactionType::RegisterRelease:
+        case zoobc::TransactionType::ReleaseAuthorityPropose:
+        case zoobc::TransactionType::ReleaseAuthorityAccept:
+        case zoobc::TransactionType::RevokeRelease:
+            return it.timestamp + zoobc::constants::RELEASE_INNER_EXPIRY_SECONDS;
+        default:
+            return std::nullopt;
+    }
+}
+// The same as a signer reads it. Any other inner transaction waits in the chain's state until its signatures are there,
+// however long that takes (TransactionExecutor::ExecuteMultiSignature; no step removes a pending one); what can end it is
+// a proof or a consent its own body carries. A signature on one with no end is good for ever.
+inline std::string inner_valid_until(const zoobc::model::Transaction& it) {
+    using T = zoobc::TransactionType;
+    if (const auto end = inner_end_time(it)) return utc(*end);
+    if (!zoobc::transaction::MultisignatureService::MayCarry(it.transaction_type, 0))
+        return "never: a multi-signature account cannot send this kind";
+    auto proof_end = [](const std::vector<uint8_t>& raw) -> std::string {
+        // account | block hash | block height | typed signature of one of the two lengths, as the node's
+        // ParseRawProofOfOwnership reads it (not called: the public tools carry no part of the node's validator)
+        using zoobc::crypto::NodeKeyType;
+        const size_t message = raw.size() < 4 ? 0 : TU::GetProofOfOwnershipMessageSize(TU::ReadInt32LE(raw.data()));
+        if (message < 4 || (raw.size() != message + zoobc::crypto::NodeTypedSignatureSize(NodeKeyType::Ed25519) &&
+                            raw.size() != message + zoobc::crypto::NodeTypedSignatureSize(NodeKeyType::MlDsa44)))
+            return "unknown: its proof of ownership does not read";
+        const uint64_t named = TU::ReadUint32LE(raw.data() + message - 4), life = zoobc::transaction::kProofLifeBlocks;
+        return "block " + std::to_string(named + life) + ": its proof of ownership names block " + std::to_string(named) +
+               " and is good for " + std::to_string(life) + " blocks";
+    };
+    auto consent_end = [](uint32_t height) { return "block " + std::to_string(height) + ": the consent it carries ends there"; };
+    const std::string unread = "unknown: its body does not read", no_end = "no end: it can be completed at any later time";
+    const auto& body = it.transaction_body_bytes;
+    switch (it.transaction_type) {
+        case T::NodeRegistration: { const auto b = TU::ParseNodeRegistrationBodyBytes(body); return b.IsErr() ? unread : proof_end(b.Value().proof_of_ownership); }
+        case T::NodeRegistrationUpdate: { const auto b = TU::ParseUpdateNodeRegistrationBodyBytes(body); return b.IsErr() ? unread : b.Value().raise_by_owner ? no_end : proof_end(b.Value().proof_of_ownership); }
+        case T::ClaimNodeRegistration: { const auto b = TU::ParseClaimNodeRegistrationBodyBytes(body); return b.IsErr() ? unread : proof_end(b.Value().proof_of_ownership); }
+        case T::LinkAccount: { const auto b = zoobc::transaction::group::ParseLinkBody(body); return b.IsErr() ? unread : consent_end(b.Value().valid_until_height); }
+        case T::TransferGroupControl: { const auto b = zoobc::transaction::group::ParseControlBody(body); return b.IsErr() ? unread : consent_end(b.Value().valid_until_height); }
+        default: return no_end;
+    }
+}
+
 inline json decode_body(uint32_t type, const std::vector<uint8_t>& body) {
     json out = json::object();
     Reader r(body);
@@ -206,6 +290,15 @@ inline json decode_body(uint32_t type, const std::vector<uint8_t>& body) {
             out["token_id"] = token(r.i64());
             if (!r.done()) out["amount"] = zbc_amount(r.i64());
             break;
+        case 6: {   // LiquidPayment: amount, minutes, and the coin when it is not ZBC (TransactionUtil::ParseLiquidPaymentBodyBytes)
+            auto lp = TU::ParseLiquidPaymentBodyBytes(body);
+            if (lp.IsErr()) throw std::runtime_error(lp.GetError().ToString());
+            const auto& v = lp.Value();
+            out["token_id"] = token(v.token_id);
+            out[v.token_id == 0 ? "amount" : "amount_atomic"] = v.token_id == 0 ? zbc_amount(v.amount) : std::to_string(v.amount);
+            out["complete_minutes"] = std::to_string(v.complete_minutes);
+            return out; }
+        case 262: out["liquid_payment_id"] = std::to_string(r.i64()); break;
         case 18: {
             out["give_token"] = token(r.i64()); out["give_amount_atomic"] = std::to_string(r.i64());
             out["want_token"] = token(r.i64()); out["want_amount_atomic"] = std::to_string(r.i64());
@@ -213,7 +306,7 @@ inline json decode_body(uint32_t type, const std::vector<uint8_t>& body) {
             if (!r.done()) { const uint32_t n = r.u32(); out["counterparty"] = account(r.bytes(n)); }
             else out["counterparty"] = "anyone (open offer)";
             break; }
-        case 19: case 20: out["offer_id"] = std::to_string(r.i64()); break;
+        case 20: out["offer_id"] = std::to_string(r.i64()); break;
         case 21:
             out["base_token"] = token(r.i64()); out["quote_token"] = token(r.i64());
             out["deposit_atomic"] = std::to_string(r.i64());
@@ -227,18 +320,98 @@ inline json decode_body(uint32_t type, const std::vector<uint8_t>& body) {
             out["flags"] = order_flags(r.u8());
             out["expiry"] = unix_or(r.i64(), "good till cancelled");
             break; }
+        case 278: {   // PlaceStopOrder (rule exchange_stop_orders): a PlaceOrder's 34 bytes, the trigger price, the direction
+            out["market_id"] = std::to_string(r.i64());
+            const uint8_t side = r.u8();
+            out["side"] = side == 0 ? "buy" : side == 1 ? "sell" : "unknown (" + std::to_string(side) + ")";
+            out["price"] = decimal8(r.i64());
+            out["amount_atomic"] = std::to_string(r.i64());
+            out["flags"] = order_flags(r.u8());
+            out["expiry"] = unix_or(r.i64(), "good till cancelled");
+            out["trigger_price"] = decimal8(r.i64());
+            const uint8_t dir = r.u8();
+            out["fires_when"] = dir == 0 ? "a trade is at or below the trigger price" : dir == 1 ? "a trade is at or above the trigger price"
+                                                                                                 : "unknown direction (" + std::to_string(dir) + ")";
+            break; }
+        case 63: {   // CreateVoucher (rule claimable_voucher): lifetime_blocks u32 | count u16 | count x [claim key 32 | amount i64]
+            // Rule voucher_holds_tokens: the token form carries token_id i64 after the count (14 + 40 x count bytes).
+            out["lifetime_blocks"] = r.u32();
+            const uint32_t n = r.u16();
+            const bool token = body.size() == 14 + static_cast<size_t>(n) * 40;
+            out["holds"] = token ? "token " + std::to_string(r.i64()) + " (the amounts are its units)" : std::string("ZBC");
+            json vs = json::array();
+            for (uint32_t i = 0; i < n; i++) {   // a token's units are shown as units: the signer does not know its decimals
+                json v; v["claim_key"] = hexs(r.bytes(32));
+                if (token) v["units"] = std::to_string(r.i64()); else v["amount"] = decimal8(r.i64());
+                vs.push_back(v);
+            }
+            out["vouchers"] = vs;
+            break; }
+        case 64: out["create_tx_id"] = std::to_string(r.i64()); break;   // ClaimVoucher: the voucher's creating transaction
+        case 65: {   // ExtendVoucher (rule voucher_life_extended): create_tx_id i64 | claim key 32 | extra_blocks u32
+            out["create_tx_id"] = std::to_string(r.i64());
+            out["claim_key"] = hexs(r.bytes(32));
+            out["extra_blocks"] = r.u32();
+            out["pays"] = "the record's rent for the added blocks, and the claim allowance's top-up when fees rose";
+            break; }
+        case 68: {   // ApproveEscrowWhen (rule escrow_approved_by_fact): escrow hash 32 | until_height u32 | fact u8 | its fields
+            out["escrow_hash"] = hexs(r.bytes(32));
+            out["until_height"] = r.u32();
+            const uint8_t fact = r.u8();
+            if (fact == 1) { out["fact"] = "height"; out["height"] = r.u32(); }
+            else if (fact == 2) { out["fact"] = "event"; text_field(out, "event_id", r.str(r.u8())); text_field(out, "value", r.str(r.u8())); }
+            else if (fact == 3) { out["fact"] = "app"; out["app_id"] = std::to_string(r.i64()); const uint8_t n = r.u8();
+                                  out["winner"] = n == 0 ? std::string("(a draw)") : account(r.bytes(n)); }
+            else if (fact == 4) { out["fact"] = "payment"; const int64_t token = r.i64(); out["token_id"] = std::to_string(token);
+                                  const int64_t least = r.i64(); out["min_amount"] = token == 0 ? decimal8(least) : std::to_string(least);
+                                  out["from"] = account(r.bytes(r.u8())); out["to"] = account(r.bytes(r.u8())); }
+            else if (fact == 5) { out["fact"] = "escrow approved"; out["other_escrow_hash"] = hexs(r.bytes(32)); }
+            else throw std::runtime_error("fact " + std::to_string(fact) + " is not one of 1-5");
+            out["pays"] = "the trigger's rent to until_height, to the longevity pool";
+            break; }
+        case 69: {   // DeclareSource (rule outside_sources)
+            text_field(out, "url", r.str(r.u16()));
+            text_field(out, "pointer", r.str(r.u8()));
+            out["first_height"] = r.u32();
+            out["interval"] = r.u32();
+            out["rounds"] = r.u16();
+            const uint8_t form = r.u8();
+            out["form"] = form == 0 ? "number" : form == 1 ? "text" : "unknown (" + std::to_string(form) + ")";
+            out["decimals"] = r.u8();
+            out["pays"] = "the source's rent and its rounds' duties, to the longevity pool";
+            break; }
+        case 70: {   // OfferReplyAllowance (rule reply_allowance): amount i64 | replies u16 | lifetime_blocks u32
+            out["allowance"] = decimal8(r.i64());
+            out["replies"] = r.u16();
+            out["lifetime_blocks"] = r.u32();
+            out["pays"] = "the recipient's replies' fees, out of the allowance; the rest comes back to you at its end";
+            break; }
+        case 71: out["offer_tx_id"] = std::to_string(r.i64()); break;   // AllowanceReply: the offer whose allowance pays its fee
         case 23: out["order_id"] = std::to_string(r.i64()); break;
-        case 32:
+        case 32: {
             text_field(out, "release_version", r.str(r.u32()));
             out["manifest_hash"] = hexs(r.bytes(32));
             out["release_address"] = account(r.typed());
+            // Rule release_names_its_wait: four bytes after the address are the blocks the release's rules wait.
+            if (r.o + 4 == r.b.size()) {
+                const uint32_t wait = r.u32();
+                // 0 or above the most is no wait a node takes (release_wait::SplitTail): the body is malformed, never "0 blocks"
+                if (wait == 0 || wait > zoobc::constants::RELEASE_WAIT_MAX_BLOCKS)
+                    throw std::runtime_error("activation_wait " + std::to_string(wait) + " is malformed: a wait is 1 to " +
+                                             std::to_string(zoobc::constants::RELEASE_WAIT_MAX_BLOCKS) +
+                                             " blocks (absent for the chain's floor), and a node refuses this body");
+                out["activation_wait"] = std::to_string(wait);
+                out["rules_switch_on"] = zoobc::transaction::release_wait::SwitchLine(wait);
+            }   // no wait named: the summary is the one it always was (an UNSIGNED file made before reads the same)
             break;
+        }
         case 33: out["new_authority"] = account(r.typed()); break;
         case 34: break;
         case 35: text_field(out, "release_version", r.str(r.u32())); break;
-        case 36:
+        case 36:   // RegisterGateway: key | domain | url [| the gateway key's 64-byte proof, rule registry_key_proof_of_possession]
             out["gateway_key"] = hexs(r.bytes(32));
             text_field(out, "domain", r.str(r.u32())); text_field(out, "url", r.str(r.u32()));
+            if (!r.done()) { r.bytes(zoobc::transaction::registry_key_proof::kSignatureBytes); out["key_proof"] = "signed by the gateway key"; }
             break;
         case 38: out["gateway_key"] = hexs(r.bytes(32)); break;
         case 257: {
@@ -256,6 +429,298 @@ inline json decode_body(uint32_t type, const std::vector<uint8_t>& body) {
                 list.push_back({{"token_id", token(x.token_id)}, {"recipient", account(x.recipient)}, {"amount_atomic", std::to_string(x.amount)}});
             out["transfers"] = list;
             return out; }
+        // ---- every other type the node accepts: the node's own parsers where it has them, else its layout ----
+        case 0: case 61: if (!body.empty()) throw std::runtime_error("this type carries no body"); break;
+        case 2: {
+            auto b = TU::ParseNodeRegistrationBodyBytes(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            out["node_key"] = hexs(b.Value().typed_node_key);   // type(1) ‖ key; below, its hash, which names the node everywhere else
+            out["node"] = node_name(b.Value().node_public_key); out["node_key_type"] = node_key_type(b.Value().typed_node_key);
+            out["node_public_key"] = hexs(b.Value().node_public_key); out["owner"] = account(b.Value().account_address);
+            out["locked_balance"] = zbc_amount(b.Value().locked_balance);
+            out["proof_of_ownership_sha256"] = sha256_hex(std::string(b.Value().proof_of_ownership.begin(), b.Value().proof_of_ownership.end()));
+            return out; }
+        case 258: {
+            auto b = TU::ParseUpdateNodeRegistrationBodyBytes(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            out["node"] = node_name(b.Value().node_public_key);
+            out["node_public_key"] = hexs(b.Value().node_public_key); out["locked_balance"] = zbc_amount(b.Value().locked_balance);
+            if (!b.Value().new_node_public_key.empty()) {
+                out["new_node"] = node_name(b.Value().new_node_public_key); out["new_node_key_type"] = node_key_type(b.Value().new_typed_node_key);
+                out["new_node_key"] = hexs(b.Value().new_typed_node_key); out["new_node_public_key"] = hexs(b.Value().new_node_public_key);
+            }
+            if (b.Value().raise_by_owner) out["raise"] = "by the node's owner, no proof of the node's key (rule node_raise_by_owner)";
+            else out["proof_of_ownership_sha256"] = sha256_hex(std::string(b.Value().proof_of_ownership.begin(), b.Value().proof_of_ownership.end()));
+            return out; }
+        case 514: {
+            auto b = TU::ParseRemoveNodeRegistrationBodyBytes(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            out["node"] = node_name(b.Value().node_public_key); out["node_public_key"] = hexs(b.Value().node_public_key);
+            return out; }
+        case 770: {
+            auto b = TU::ParseClaimNodeRegistrationBodyBytes(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            out["node"] = node_name(b.Value().node_public_key); out["node_public_key"] = hexs(b.Value().node_public_key);
+            out["proof_of_ownership_sha256"] = sha256_hex(std::string(b.Value().proof_of_ownership.begin(), b.Value().proof_of_ownership.end()));
+            return out; }
+        case 4: {
+            auto b = TU::ParseApprovalEscrowBodyBytes(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            const auto a = b.Value().approval;
+            out["approval"] = a == zoobc::model::EscrowApproval::Approve ? "approve" : a == zoobc::model::EscrowApproval::Reject ? "reject" : "expire";
+            out["escrowed_transaction_hash"] = hexs(b.Value().transaction_hash);
+            // Rule escrow_every_kind: the approval of an escrow on a Deferred kind states the size of the effect it applies
+            // (the 42-byte body), which its block counts. Only an approval states one; the chain refuses any other.
+            if (b.Value().stated) {
+                if (a != zoobc::model::EscrowApproval::Approve)
+                    throw std::runtime_error("ApprovalEscrow: only an approval states the size of the effect it applies; a reject or an expire has the 36-byte body");
+                out["effect_bytes"] = std::to_string(b.Value().effect_bytes);
+                out["effect_actions"] = std::to_string(b.Value().effect_actions);
+            }
+            return out; }
+        case 260: {
+            auto b = TU::ParseEscrowRequestBodyBytes(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            const auto& v = b.Value();
+            out["proposed_payer"] = account(v.proposed_sender); out["proposed_amount"] = zbc_amount(v.proposed_amount);
+            out["approver"] = account(v.approver_address); out["commission"] = zbc_amount(v.commission);
+            out["escrow_timeout"] = std::to_string(v.timeout); text_field(out, "instruction", v.instruction);
+            out["request_expiry_blocks"] = std::to_string(v.expiry);
+            return out; }
+        case 516: {
+            auto b = zoobc::transaction::ParseDeclineEscrowRequestBody(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            out["target_id"] = std::to_string(b.Value().request_id);
+            out["target"] = b.Value().target == zoobc::transaction::DeclineTarget::Escrow ? "escrow" : "request";
+            text_field(out, "reason", b.Value().reason);
+            return out; }
+        case 5: {
+            auto b = zoobc::transaction::MultisignatureService::ParseBodyBytes(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            const auto& v = b.Value();
+            if (v.multi_signature_info) {
+                out["minimum_signatures"] = std::to_string(v.multi_signature_info->minimum_signatures);
+                json ps = json::array();
+                for (const auto& a : v.multi_signature_info->addresses) ps.push_back(account(a));
+                out["participants"] = ps;
+            }
+            if (!v.unsigned_transaction_bytes.empty()) {   // what the multisig account would do: shown like any transaction
+                auto inner = zoobc::transaction::MultisignatureService::ParseInnerTransaction(v.unsigned_transaction_bytes);
+                if (inner.IsErr()) throw std::runtime_error("inner transaction: " + inner.GetError().ToString());
+                const auto& it = inner.Value();
+                out["inner_transaction"] = type_name(static_cast<uint32_t>(it.transaction_type));
+                out["inner_sender"] = account(it.sender_account_address);
+                out["inner_recipient"] = account(it.recipient_account_address);
+                out["inner_fee"] = zbc_amount(it.fee);
+                // The rest of the inner envelope, as a top-level transaction's is shown: an escrow on it is held from the
+                // multisig account and pays its approver the commission (rule multisig_inner_escrow).
+                out["inner_valid_until"] = inner_valid_until(it);
+                if (it.survival != 0) out["inner_survival"] = zbc_amount(it.survival);
+                if (it.escrow) {
+                    const auto& e = *it.escrow;
+                    out["inner_escrow_approver"] = account(e.approver_address);
+                    out["inner_escrow_commission"] = zbc_amount(e.commission);
+                    out["inner_escrow_timeout"] = utc(e.timeout);
+                    if (!e.instruction.empty()) text_field(out, "inner_escrow_instruction", e.instruction);
+                    if (e.multi_party) out["inner_escrow_request_id"] = std::to_string(e.escrow_request_id);
+                }
+                if (!it.message.empty()) {
+                    const std::string m(it.message.begin(), it.message.end());
+                    if (printable(m)) out["inner_message"] = m; else out["inner_message_hex"] = hexs(it.message);
+                }
+                const json ib = decode_body(static_cast<uint32_t>(it.transaction_type), it.transaction_body_bytes);
+                if (ib.contains("not_decoded")) throw std::runtime_error("inner transaction: " + ib["not_decoded"].get<std::string>());
+                out["inner_body"] = ib.dump(-1, ' ', false, json::error_handler_t::replace);
+            }
+            if (v.signature_info) out["signatures_carried"] = std::to_string(v.signature_info->signatures.size());
+            return out; }
+        case 7: {
+            auto b = TU::ParseFeeVoteCommitBodyBytes(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            out["vote_hash"] = hexs(b.Value().vote_hash);
+            return out; }
+        case 263: {
+            auto b = TU::ParseFeeVoteRevealBodyBytes(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            out["fee_vote"] = std::to_string(b.Value().fee_vote_info.fee_vote);
+            out["recent_block_height"] = std::to_string(b.Value().fee_vote_info.recent_block_height);
+            out["recent_block_hash"] = hexs(b.Value().fee_vote_info.recent_block_hash);
+            return out; }
+        case 60: {
+            auto b = TU::ParseEquivocationReportBodyBytes(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            out["header_1_sha256"] = sha256_hex(std::string(b.Value().header1.begin(), b.Value().header1.end()));
+            out["header_2_sha256"] = sha256_hex(std::string(b.Value().header2.begin(), b.Value().header2.end()));
+            // One header signed twice is a double signature too: the two hashes above are then equal and these differ.
+            out["signature_1_sha256"] = sha256_hex(std::string(b.Value().signature1.begin(), b.Value().signature1.end()));
+            out["signature_2_sha256"] = sha256_hex(std::string(b.Value().signature2.begin(), b.Value().signature2.end()));
+            return out; }
+        case 62: {
+            auto b = TU::ParseSpineEquivocationReportBodyBytes(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            out["spine_height"] = std::to_string(b.Value().spine_height);
+            out["reported_node"] = node_name(b.Value().node_public_key); out["reported_node_public_key"] = hexs(b.Value().node_public_key);
+            out["header_sha256"] = sha256_hex(std::string(b.Value().header.begin(), b.Value().header.end()));
+            return out; }
+        case 8: case 264:   // DFSCreateFile / DFSUpdateFile: u32 path_len | path | u32 content_len | content
+            text_field(out, "path", r.str(r.u32()));
+            { const std::string c = r.str(r.u32()); out["content_bytes"] = std::to_string(c.size()); out["content_sha256"] = sha256_hex(c); }
+            break;
+        case 520: text_field(out, "path", r.str(r.u32())); break;
+        case 9: out["amount"] = zbc_amount(r.i64()); break;
+        case 15:   // CreateTrigger: fire height, amount locked now, optional oracle event id
+            out["fire_height"] = std::to_string(r.i64()); out["amount"] = zbc_amount(r.i64());
+            if (!r.done()) text_field(out, "event_id", r.str(r.u32()));
+            break;
+        case 16: out["trigger_id"] = std::to_string(r.i64()); break;
+        case 17:   // AttestEvent: u32 len | event id | u32 len | value
+            text_field(out, "event_id", r.str(r.u32())); text_field(out, "value", r.str(r.u32()));
+            break;
+        case 19:   // AcceptSwapOffer: the offer id, and from rule swap_accept_terms the terms the taker saw (give = what the maker gives)
+            out["offer_id"] = std::to_string(r.i64());
+            if (!r.done()) {
+                out["give_token"] = token(r.i64()); out["give_amount_atomic"] = std::to_string(r.i64());
+                out["want_token"] = token(r.i64()); out["want_amount_atomic"] = std::to_string(r.i64());
+            }
+            break;
+        case 24: {
+            zoobc::model::CreateAppTransactionBody b;
+            if (!zoobc::transaction::app_rules::ParseCreateAppBody(body, b)) throw std::runtime_error("not a CreateApp body");
+            out["app_type"] = std::to_string(b.app_type); out["stake_token"] = token(b.stake_token_id);
+            out["stake_amount_atomic"] = std::to_string(b.stake_amount); out["seats"] = std::to_string(b.seats);
+            out["params_hex"] = hexs(b.params);
+            out["opponent"] = b.opponent_address.empty() ? std::string("anyone (open)") : account(b.opponent_address);
+            out["channel"] = std::to_string(b.channel);
+            return out; }
+        case 25: case 27: case 28: {
+            int64_t id = 0;
+            if (!zoobc::transaction::app_rules::ParseAppIdBody(body, id)) throw std::runtime_error("not an app id");
+            out["app_id"] = std::to_string(id);
+            return out; }
+        case 26: {
+            zoobc::model::AppMoveTransactionBody b;
+            if (!zoobc::transaction::app_rules::ParseAppMoveBody(body, b)) throw std::runtime_error("not an AppMove body");
+            out["app_id"] = std::to_string(b.app_id); out["move_hex"] = hexs(b.move_bytes);
+            return out; }
+        case 39: {
+            zoobc::model::SettleAppTransactionBody b;
+            if (!zoobc::transaction::app_rules::ParseSettleAppBody(body, b)) throw std::runtime_error("not a SettleApp body");
+            out["app_id"] = std::to_string(b.app_id); out["final_seq"] = std::to_string(b.final_seq);
+            out["moves"] = std::to_string(b.moves.size());
+            return out; }
+        case 29: {
+            zoobc::transaction::ScheduledTransferBody b;
+            if (!zoobc::transaction::schedule_rules::ParseScheduledTransfer(body, b)) throw std::runtime_error("not a ScheduledTransfer body");
+            out["token_id"] = token(b.token_id);
+            out[b.token_id == 0 ? "per_fire_amount" : "per_fire_amount_atomic"] = b.token_id == 0 ? zbc_amount(b.per_fire_amount) : std::to_string(b.per_fire_amount);
+            out["remaining_fires"] = std::to_string(b.remaining_fires); out["interval_seconds"] = std::to_string(b.interval_seconds);
+            out["cliff_seconds"] = std::to_string(b.cliff_seconds); out["end_time"] = unix_or(b.end_time, "none");
+            out["funding_mode"] = b.funding_mode == 0 ? "locked now" : "pulled at each fire";
+            out["cancel_policy"] = std::to_string(b.cancel_policy);
+            return out; }
+        case 30: out["schedule_id"] = std::to_string(r.i64()); break;
+        case 31: out["schedule_id"] = std::to_string(r.i64()); out["new_recipient"] = account(r.typed()); break;
+        case 37:   // GatewayHeartbeat: gateway key | reference height | reference hash | the gateway key's signature
+            out["gateway_key"] = hexs(r.bytes(32)); out["reference_height"] = std::to_string(r.u32());
+            out["reference_block_hash"] = hexs(r.bytes(32)); r.bytes(64);
+            break;
+        case 40: {   // StoreFile: root | total | piece size | deposit | piece count | ids [| access flags | allow list]
+            out["file_root"] = hexs(r.bytes(32)); out["total_size"] = std::to_string(r.i64());
+            out["piece_size"] = std::to_string(r.u32()); out["deposit"] = zbc_amount(r.i64());
+            const uint32_t n = r.u32(); out["piece_count"] = std::to_string(n); r.bytes(static_cast<size_t>(n) * 32);
+            if (!r.done()) {
+                const uint8_t fl = r.u8();
+                out["access"] = (fl & 1) ? "owner only" : "public";
+                if (fl & 2) { json al = json::array(); const uint8_t c = r.u8(); for (uint8_t i = 0; i < c; ++i) al.push_back(account(r.bytes(r.u8()))); out["allow"] = al; }
+            }
+            break; }
+        case 41: out["piece_id"] = hexs(r.bytes(32)); out["epoch"] = std::to_string(r.u64()); out["proof"] = hexs(r.bytes(32)); break;
+        case 297: {
+            auto p = zoobc::transaction::batch::ParseStorageProofs(body);
+            if (p.IsErr()) throw std::runtime_error(p.GetError().ToString());
+            out["epoch"] = std::to_string(p.Value().epoch); out["proofs"] = std::to_string(p.Value().proofs.size());
+            return out; }
+        case 42: out["object_id"] = hexs(r.bytes(32)); out["new_owner"] = account(r.typed()); break;
+        case 43: {
+            out["object_id"] = hexs(r.bytes(32)); const uint8_t m = r.u8();
+            out["mode"] = m == 0 ? "private" : m == 1 ? "open" : m == 2 ? "public" : m == 3 ? "public and final" : "unknown (" + std::to_string(m) + ")";
+            break; }
+        case 44: case 45: out["object_id"] = hexs(r.bytes(32)); break;
+        case 46:   // RegisterArchival: the node's key hash | domain | url
+            { const auto h = r.bytes(32); out["node"] = node_name(h); out["node_public_key"] = hexs(h); }
+            text_field(out, "domain", r.str(r.u32())); text_field(out, "url", r.str(r.u32()));
+            break;
+        case 48: {   // RegisterRelay: relay key | gateway key | domain | url [| the relay key's 64-byte proof]
+            out["relay_key"] = hexs(r.bytes(32)); out["gateway_key"] = hexs(r.bytes(32));
+            text_field(out, "domain", r.str(r.u32())); text_field(out, "url", r.str(r.u32()));
+            if (!r.done()) { r.bytes(zoobc::transaction::registry_key_proof::kSignatureBytes); out["key_proof"] = "signed by the relay key"; }
+            break; }
+        case 47: { const auto h = r.bytes(32); out["node"] = node_name(h); out["key"] = hexs(h); break; }
+        case 49: out["key"] = hexs(r.bytes(32)); break;
+        case 50: {
+            const uint16_t mask = r.u16();
+            static const char* names[] = {"payments", "apps", "tokens", "exchange", "data", "escrow", "node", "bridge", "governance"};
+            json refused = json::array();
+            for (int i = 0; i < 16; ++i) if (mask & (1u << i)) refused.push_back(i < 9 ? std::string(names[i]) : "category " + std::to_string(i));
+            out["refused_categories"] = refused;
+            break; }
+        case 66: {   // SetBlockLines (rule block_lines): each line in words; an account is named by its entry (a hash)
+            namespace bl = zoobc::transaction::block_lines;
+            auto lines = bl::ParseBody(body);
+            if (lines.IsErr()) throw std::runtime_error(lines.GetError().message);
+            json ls = json::array();
+            for (const auto& l : lines.Value()) {
+                const std::string from = l.who == bl::Who::Everybody ? "everybody" : l.who == bl::Who::Me ? "me"
+                                                                                 : "the account of entry " + hexs(l.entry);
+                if (l.who == bl::Who::Me) ls.push_back(std::string(l.op == bl::Op::Remove ? "remove: " : "") + "I never send " + bl::KindName(l.kind));
+                else ls.push_back(std::string(l.op == bl::Op::Remove ? "remove the line about " : std::string(bl::OpName(l.op)) + " ") +
+                                  bl::KindName(l.kind) + " from " + from);
+            }
+            out["lines"] = ls;
+            return out; }
+        case 51: text_field(out, "parameter", r.str(r.u32())); out["value"] = std::to_string(r.i64()); break;
+        case 52: {
+            zoobc::transaction::longevity_rules::FundBody b;
+            if (!zoobc::transaction::longevity_rules::ParseFundBody(body, body.size() == 28, b)) throw std::runtime_error("not a FundLongevity body");
+            out["target_tx_id"] = std::to_string(b.target); out["amount"] = zbc_amount(b.amount);
+            if (b.stated) { out["target_height"] = std::to_string(b.target_height); out["target_bytes"] = std::to_string(b.target_bytes); }
+            return out; }
+        case 53: case 309: out["target_tx_id"] = std::to_string(r.i64()); break;
+        case 54: {   // SetSplitPolicy: count | count x [addr_len | address | share bp]
+            const uint8_t n = r.u8();
+            if (n == 0) { out["policy"] = "cleared"; break; }
+            json rs = json::array(); uint32_t sum = 0;
+            for (uint8_t i = 0; i < n; ++i) { auto a = r.bytes(r.u8()); const uint16_t bp = r.u16(); sum += bp;
+                char share[24]; std::snprintf(share, sizeof(share), "%u.%02u %%", bp / 100u, bp % 100u);
+                rs.push_back({{"recipient", account(a)}, {"share", share}}); }
+            out["forwarded_to"] = rs; out["stays_in_account"] = std::to_string(10000 - std::min<uint32_t>(sum, 10000)) + " bp";
+            break; }
+        case 55: {
+            auto b = zoobc::transaction::group::ParseLinkBody(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            out["member"] = account(b.Value().member); out["valid_until_height"] = std::to_string(b.Value().valid_until_height);
+            out["link_seq"] = std::to_string(b.Value().link_seq);
+            return out; }
+        case 58: {
+            auto b = zoobc::transaction::group::ParseControlBody(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            out["new_controller"] = account(b.Value().new_controller); out["valid_until_height"] = std::to_string(b.Value().valid_until_height);
+            out["link_seq"] = std::to_string(b.Value().link_seq);
+            return out; }
+        case 56: {
+            auto b = zoobc::transaction::group::ParseUnlinkBody(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            out["member"] = account(b.Value().member);
+            return out; }
+        case 57: {
+            auto b = zoobc::transaction::group::ParsePermissionsBody(body);
+            if (b.IsErr()) throw std::runtime_error(b.GetError().ToString());
+            out["member"] = account(b.Value().member); out["flags"] = std::to_string(b.Value().flags);
+            out["spend_limit"] = b.Value().spend_limit ? zbc_amount(b.Value().spend_limit) : std::string("no limit");
+            out["period_blocks"] = std::to_string(b.Value().period_blocks);
+            return out; }
+        case 59: out["block_height"] = std::to_string(r.u32()); out["block_hash"] = hexs(r.bytes(32)); break;
+        case 296: out["file_root"] = hexs(r.bytes(32)); out["amount"] = zbc_amount(r.i64()); break;
         default:
             return json{{"not_decoded", "this signer does not decode type " + std::to_string(type) + ": check the body another way"},
                         {"body_bytes", std::to_string(body.size())}, {"body_hex", hexs(body)}};
@@ -266,12 +731,6 @@ inline json decode_body(uint32_t type, const std::vector<uint8_t>& body) {
     }
     if (!r.done()) out["trailing_bytes_hex"] = hexs(std::vector<uint8_t>(body.begin() + r.o, body.end()));
     return out;
-}
-
-// The window a block may carry the transaction in after its timestamp: its stated expiry (version 3), else the
-// hour (TransactionUtil::ExpiryWindow).
-inline int64_t expiry_window(const zoobc::model::Transaction& tx) {
-    return (tx.version >= 3 && tx.expiry > 0) ? static_cast<int64_t>(tx.expiry) : 3600;
 }
 
 // What a person must see before signing, computed from the bytes alone.
@@ -405,7 +864,7 @@ inline std::vector<Loaded> load_files(const std::vector<std::string>& args, cons
         } else if (fs::is_regular_file(a, ec)) {
             paths.push_back(a);
         } else {
-            refuse(exit_code::USAGE, "no such file or folder: " + shown(a));
+            refuse(exit_code::USAGE, "no such file or folder: " + named(a));
         }
         for (const auto& p : paths) {
             std::ifstream f(p);
@@ -414,9 +873,9 @@ inline std::vector<Loaded> load_files(const std::vector<std::string>& args, cons
             const std::string fmt = (d.is_object() && d.contains("format") && d["format"].is_string()) ? d["format"].get<std::string>() : "";
             if (fmt == want_format) { out.push_back({p, d}); continue; }
             if (folder) continue;   // a folder holds other files too (drafts, the other kind): skip them
-            if (fmt == UNSIGNED_FORMAT) refuse(exit_code::USAGE, shown(p) + " is UNSIGNED: sign it on the offline computer first (zbc-cli sign-tx)");
-            if (fmt == SIGNED_FORMAT) refuse(exit_code::USAGE, shown(p) + " is already SIGNED: send it with zbc-cli submit");
-            refuse(exit_code::USAGE, shown(p) + " is not a " + want_format + " file");
+            if (fmt == UNSIGNED_FORMAT) refuse(exit_code::USAGE, named(p) + " is UNSIGNED: sign it on the offline computer first (zbc-cli sign-tx)");
+            if (fmt == SIGNED_FORMAT) refuse(exit_code::USAGE, named(p) + " is already SIGNED: send it with zbc-cli submit");
+            refuse(exit_code::USAGE, named(p) + " is not a " + want_format + " file");
         }
     }
     if (args.size() > 1) from_folder = true;
@@ -445,13 +904,19 @@ struct Checked {
 inline Checked check_unsigned(const Loaded& l, const std::string& expect_genesis) {
     Checked c; c.path = l.path; c.doc = l.doc;
     const json& d = l.doc;
-    const std::string where = shown(l.path);   // the online machine names the files
+    const std::string where = named(l.path);   // the online machine names the files
     if (!d.contains("signing_version") || !d["signing_version"].is_number_integer() || d["signing_version"].get<int>() != 2)
         refuse(exit_code::VERIFY_FAILED, where + ": signing_version is not 2; this signer signs chain-bound transactions only");
     c.genesis = hex_field(d, "chain_genesis", where, 32);
     if (!expect_genesis.empty() && lower(expect_genesis) != hexs(c.genesis))
         refuse(exit_code::VERIFY_FAILED, where + ": the file is for chain " + hexs(c.genesis) + ", not the chain you named (" +
                                          lower(expect_genesis) + "); not signing");
+    // The file comes from the online machine, which this signer does not trust: a chain these tools do not know (built
+    // in, or added by ZBC_KNOWN_CHAINS on this computer) is signed for only when this run names it with --genesis, and
+    // --yes never stands in for that.
+    if (expect_genesis.empty() && known_chain_name(hexs(c.genesis)).empty())
+        refuse(exit_code::VERIFY_FAILED, where + ": the file is for chain " + hexs(c.genesis) + ", which these tools do not know (" +
+                                         known_chain_list() + "); to sign for it, name it: --genesis " + hexs(c.genesis));
     c.bytes = hex_field(d, "unsigned_tx_hex", where);
     try { c.tx = parse_exact(c.bytes); }
     catch (const Refusal& r) { refuse(r.code, where + ": " + r.what()); }
@@ -567,23 +1032,34 @@ inline void sign_tx_usage(std::ostream& o) {
          "  (UNSIGNED-x.json -> SIGNED-x.json); files another key must sign are left alone.\n"
          "  The key: ZBC_KEY, else typed without echo (never an argument). A script pipes \"<key>\\ny\\n\".\n"
          "  --yes            sign without asking (after reviewing the summary another way)\n"
-         "  --genesis <hex>  refuse any file that is not for this chain\n"
+         "  --genesis <hex>  refuse any file that is not for this chain; a chain these tools do not know (built in,\n"
+         "                   or in ZBC_KNOWN_CHAINS) is signed for only when named here, never by --yes alone\n"
+         "  --sign-undecoded <type>  sign a transaction of this type number although this signer cannot show its\n"
+         "                   body (only its hex): without it such a file is refused, and never under --yes\n"
          "  Exit codes: 0 signed, 2 usage / not signed, 10 refused (tampered file, wrong key, wrong chain).\n";
 }
 
 inline int sign_tx_command(int argc, char** argv) {
     std::vector<std::string> args; bool yes = false; std::string expect_genesis;
+    std::set<uint32_t> undecoded_ok;   // types the signer may sign without showing their body, named for this run
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--help" || a == "-h") { sign_tx_usage(std::cout); return exit_code::OK; }
         if (a == "--yes" || a == "-y") { yes = true; continue; }
+        if (a == "--offline") continue;   // sign-tx never connects: it signs files on the offline computer
+        if (a == "--sign-undecoded") {
+            if (i + 1 >= argc) { std::cerr << "Error: --sign-undecoded requires a transaction type number\n"; return exit_code::USAGE; }
+            try { undecoded_ok.insert(static_cast<uint32_t>(parse_whole_u64(argv[++i], "--sign-undecoded", UINT32_MAX))); }
+            catch (const std::exception& e) { std::cerr << "Error: " << said(e.what()) << "\n"; return exit_code::USAGE; }
+            continue;
+        }
         if (a == "--genesis") {
             if (i + 1 >= argc) { std::cerr << "Error: --genesis requires a value\n"; return exit_code::USAGE; }
             expect_genesis = argv[++i];
             if (!is_hex(expect_genesis) || expect_genesis.size() != 64) { std::cerr << "Error: --genesis must be 64 hex characters\n"; return exit_code::USAGE; }
             continue;
         }
-        if (a.size() > 1 && a[0] == '-') { std::cerr << "Error: unknown option " << a << " (the key is never an argument: set ZBC_KEY or type it when asked)\n"; return exit_code::USAGE; }
+        if (a.size() > 1 && a[0] == '-') { std::cerr << "Error: unknown option " << said(a) << " (the key is never an argument: set ZBC_KEY or type it when asked)\n"; return exit_code::USAGE; }
         args.push_back(a);
     }
     if (args.empty()) { sign_tx_usage(std::cerr); return exit_code::USAGE; }
@@ -593,13 +1069,25 @@ inline int sign_tx_command(int argc, char** argv) {
         if (files.empty()) refuse(exit_code::USAGE, "no UNSIGNED files (format zbc-unsigned-v1) in " + args[0]);
         std::vector<Checked> txs;
         for (const auto& f : files) txs.push_back(check_unsigned(f, expect_genesis));
+        // What the signer cannot show it does not sign: a body it cannot decode (a type it does not read, or bytes
+        // that do not read as the type) is shown as hex only, and the file passed every check because its summary
+        // said exactly that. Such a file is signed only when this run names its type, and never with --yes.
+        for (const auto& c : txs) {
+            if (!c.summary.contains("body") || !c.summary["body"].contains("not_decoded")) continue;
+            const uint32_t type = static_cast<uint32_t>(c.tx.transaction_type);
+            if (yes || !undecoded_ok.count(type))
+                refuse(exit_code::USAGE, named(std::filesystem::path(c.path).filename().string()) + ": this signer cannot show the body of " +
+                                         type_name(type) + " (" + c.summary["body"]["not_decoded"].get<std::string>() + "); nothing was signed. "
+                                         "Check its body another way, then run again without --yes and with --sign-undecoded " + std::to_string(type) + ".");
+        }
 
         std::ostream& o = std::cerr;
         o << "Air-gap signing: " << txs.size() << " transaction(s)\n";
         for (size_t i = 0; i < txs.size(); ++i) {
             const auto& c = txs[i];
             o << "\n[" << (i + 1) << "] " << shown(std::filesystem::path(c.path).filename().string()) << "\n";
-            o << "    chain genesis     " << hexs(c.genesis) << "\n";
+            const std::string chain = known_chain_name(hexs(c.genesis));
+            o << "    chain genesis     " << hexs(c.genesis) << (chain.empty() ? std::string("  (a chain these tools do not know)") : "  (" + chain + ")") << "\n";
             print_summary(o, c.summary, "    ");
             if (wallet_notice(c.tx).present)
                 o << "    + the wallet update notice in this value is signed too, by this key: its empty \"sig\" gets\n"
@@ -652,19 +1140,17 @@ inline int sign_tx_command(int argc, char** argv) {
             d["signed"] = utc_iso(static_cast<int64_t>(std::time(nullptr)));
             if (!many) { std::cout << d.dump(2) << std::endl; o << "signed\n"; return exit_code::OK; }
             const std::string out = signed_name(c->path);
-            std::ofstream f(out);
-            f << d.dump(2) << "\n";
-            if (!f) refuse(exit_code::INTERNAL, "cannot write " + out);
+            if (!zoobc::WriteFileWhole(out, d.dump(2) + "\n", true)) refuse(exit_code::INTERNAL, "cannot write " + out);
             o << "  signed: " << shown(out) << "\n";
             written.push_back(out);
         }
         std::cout << json{{"success", true}, {"signed", written}, {"signer", me_zbc}}.dump(2, ' ', false, json::error_handler_t::replace) << std::endl;
         return exit_code::OK;
     } catch (const Refusal& r) {
-        std::cerr << "REFUSED: " << escape_text(r.what(), true) << std::endl;
+        std::cerr << "REFUSED: " << said(r.what()) << std::endl;
         return r.code;
     } catch (const std::exception& e) {
-        std::cerr << "Error: " << escape_text(e.what(), true) << std::endl;
+        std::cerr << "Error: " << said(e.what()) << std::endl;
         return exit_code::INTERNAL;
     }
 }
@@ -713,19 +1199,26 @@ inline int submit_command(int argc, char** argv) {
         try {
             if (a == "--help" || a == "-h") { submit_usage(std::cout); return exit_code::OK; }
             else if (a == "--wait") wait = true;
+            else if (a == "--offline")
+                throw Refusal(exit_code::USAGE, "submit sends SIGNED files to a node, so it does not run --offline: run it without "
+                                                "--offline (the files are signed offline by sign-tx)");
             else if (a == "--api") api = value("--api");
             else if (a == "--wait-seconds") wait_seconds = static_cast<int>(parse_whole_u64(value("--wait-seconds"), "--wait-seconds", 86400));
-            else if (a == "--timeout" || a == "--timeout-seconds") http_timeout_seconds() = static_cast<int>(parse_whole_u64(value("--timeout"), "--timeout", 3600));
+            else if (a == "--timeout" || a == "--timeout-seconds") {
+                http_timeout_seconds() = static_cast<int>(parse_whole_u64(value("--timeout"), "--timeout", HTTP_TIMEOUT_MOST));
+                if (http_timeout_seconds() <= 0) throw Refusal(exit_code::USAGE, "--timeout must be > 0");
+            }
             else if (a.size() > 1 && a[0] == '-') throw Refusal(exit_code::USAGE, "unknown option " + a);
             else args.push_back(a);
-        } catch (const Refusal& r) { std::cerr << "Error: " << r.what() << "\n"; return r.code; }
-        catch (const std::exception& e) { std::cerr << "Error: " << e.what() << "\n"; return exit_code::USAGE; }
+        } catch (const Refusal& r) { std::cerr << "Error: " << said(r.what()) << "\n"; return r.code; }
+        catch (const std::exception& e) { std::cerr << "Error: " << said(e.what()) << "\n"; return exit_code::USAGE; }
     }
     if (args.empty()) { submit_usage(std::cerr); return exit_code::USAGE; }
+    if (const std::string why = api_that_may_be_a_key(api); !why.empty()) { std::cerr << "Error: " << why << "\n"; return exit_code::USAGE; }
     json results = json::array();
     auto finish = [&](int code, const std::string& err) {
-        json out = {{"success", code == exit_code::OK}, {"api", api}, {"results", results}};
-        if (code != exit_code::OK) { out["exit_code"] = code; out["error_class"] = exit_code::name(code); out["error"] = err; }
+        json out = {{"success", code == exit_code::OK}, {"api", without_typed_keys(api)}, {"results", results}};
+        if (code != exit_code::OK) { out["exit_code"] = code; out["error_class"] = exit_code::name(code); out["error"] = without_typed_keys(err); }
         std::cout << out.dump(2, ' ', false, json::error_handler_t::replace) << std::endl;
         return code;
     };
@@ -738,7 +1231,7 @@ inline int submit_command(int argc, char** argv) {
         for (const auto& l : files) {
             const json& d = l.doc;
             Ready r; r.path = l.path;
-            const std::string where = shown(l.path);
+            const std::string where = named(l.path);
             r.genesis = hex_field(d, "chain_genesis", where, 32);
             const auto bytes = hex_field(d, "unsigned_tx_hex", where);
             const auto sig = hex_field(d, "signature", where, 64);
@@ -764,10 +1257,10 @@ inline int submit_command(int argc, char** argv) {
         const std::string node_gen = lower(info.body.value("genesis_hash", std::string()));
         for (const auto& r : todo)
             if (hexs(r.genesis) != node_gen)
-                refuse(exit_code::VERIFY_FAILED, shown(r.path) + " is for chain " + hexs(r.genesis) + ", the node at " + api +
+                refuse(exit_code::VERIFY_FAILED, named(r.path) + " is for chain " + hexs(r.genesis) + ", the node at " + api +
                                                  " serves " + (node_gen.empty() ? std::string("an unknown chain") : shown(node_gen)) + "; nothing was sent");
     } catch (const Refusal& r) {
-        std::cerr << "REFUSED: " << escape_text(r.what(), true) << std::endl;
+        std::cerr << "REFUSED: " << said(r.what()) << std::endl;
         return finish(r.code, r.what());
     }
 
@@ -776,20 +1269,27 @@ inline int submit_command(int argc, char** argv) {
         std::cerr << "[" << (i + 1) << "/" << todo.size() << "] " << shown(std::filesystem::path(r.path).filename().string())
                   << ": " << r.label << "\n";
         auto sr = submit_transaction(api, r.payload.dump());
+        if (sr.ok && !answer_names(sr, r.hash)) sr.ok = false;
         json row = {{"file", r.path}, {"transaction_hash", r.hash}};
+        // A file whose outcome is unknown (a timeout after sending, a 5xx, an answer that does not name it) may be in
+        // the node: running submit again with the same file is safe (the same bytes, one hash).
+        const std::string outcome = sr.ok ? "accepted" : post_outcome(sr);
         if (!sr.ok && sr.http_code == 0) {
             const int code = classify_transport_error(sr.transport_error);
-            row["status"] = "not sent"; results.push_back(row);
-            std::cerr << "  cannot reach " << shown(api) << ": " << shown(sr.response_body) << "\n";
+            row["status"] = outcome == "not_sent" ? "not sent" : "unknown (check /status)"; results.push_back(row);
+            std::cerr << "  cannot reach " << shown(without_typed_keys(api)) << ": " << shown(without_typed_keys(sr.response_body)) << "\n";
             return finish(code, "cannot reach " + api + ": " + sr.response_body);
         }
         if (!sr.ok) {
-            std::string text = sr.response_body;
-            if (sr.response_json.is_object() && sr.response_json.contains("error") && sr.response_json["error"].is_string())
-                text = sr.response_json["error"].get<std::string>();
-            const int code = classify_node_error(sr.http_code, text);
-            row["status"] = "refused"; row["http_code"] = sr.http_code; row["error"] = text; results.push_back(row);
-            std::cerr << "  REFUSED by the node (HTTP " << sr.http_code << "): " << shown(text) << "\n  nothing after it was sent\n";
+            const PostVerdict verdict = judge_post(sr, api);   // the one reading: only a node's own words refuse
+            const int code = verdict.code;
+            const std::string text = without_typed_keys(verdict.error);
+            row["status"] = outcome == "refused" ? "refused" : outcome == "unknown" ? "unknown (check /status)" : "not sent";
+            row["http_code"] = sr.http_code; row["error"] = text; results.push_back(row);
+            std::cerr << "  " << (outcome == "refused" ? "REFUSED by the node" : outcome == "not_sent" ? "NOT SENT" : "NOT CONFIRMED") << " (HTTP "
+                      << sr.http_code << "): " << shown(text) << (outcome == "unknown" ? "\n  it may have reached a node: check /api/v1/transactions/" +
+                                                                                       r.hash + "/status or submit this file again" : "")
+                      << "\n  nothing after it was sent\n";
             return finish(code, text);
         }
         row["status"] = "accepted";
@@ -811,7 +1311,7 @@ inline int submit_command(int argc, char** argv) {
             if (!in_block) {
                 const std::string err = why.empty() ? "not in a block after " + std::to_string(wait_seconds) + " s; nothing after it was sent"
                                                     : "the node dropped it: " + why + "; nothing after it was sent";
-                std::cerr << "  " << shown(err) << "\n";
+                std::cerr << "  " << shown(without_typed_keys(err)) << "\n";
                 return finish(why.empty() ? exit_code::TIMEOUT : exit_code::REJECTED, err);
             }
         } else {

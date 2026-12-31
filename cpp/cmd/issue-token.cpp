@@ -5,9 +5,9 @@
 using namespace txc;
 
 static void putU64(std::vector<uint8_t>& b, int64_t v){ for(int i=0;i<8;i++){ b.push_back((uint8_t)(v&0xff)); v>>=8; } }
-static void putU16(std::vector<uint8_t>& b, int v){ b.push_back((uint8_t)(v&0xff)); b.push_back((uint8_t)((v>>8)&0xff)); }
 
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
     ToolConfig config;
     config.name = "ZooBC Issue Token Tool";
     config.description = "Issue a native token (colored coin) backed by ZBC.";
@@ -31,25 +31,24 @@ int main(int argc, char* argv[]) {
 
     try {
         auto kp = derive_zbc_keypair(params.values[0]);
-        if (!kp.IsOk()) { emit_error(kp.GetError().ToString()); return 1; }
+        if (!kp.IsOk()) { return fail(emit_error, exit_code::USAGE, kp.GetError().ToString()); }
         std::string sym = params.values[1], name = params.values[2];
-        int decimals = std::stoi(params.values[3]);
+        int decimals = static_cast<int>(parse_whole_u64(params.values[3], "decimals", 255));
         int64_t supply = whole_param(params.values, 4);
         int64_t backing = whole_param(params.values, 5);
-        int flags = (params.values.size() > 6 && !params.values[6].empty()) ? std::stoi(params.values[6]) : 1;
-        if (decimals < 0 || decimals > 8) { emit_error("decimals must be 0-8"); return 1; }
-        if (supply <= 0) { emit_error("supply must be > 0"); return 1; }
+        int flags = (params.values.size() > 6 && !params.values[6].empty()) ? static_cast<int>(parse_whole_u64(params.values[6], "flags", 255)) : 1;
+        if (decimals < 0 || decimals > 8) { return fail(emit_error, exit_code::USAGE, "decimals must be 0-8"); }
+        if (supply <= 0) { return fail(emit_error, exit_code::USAGE, "supply must be > 0"); }
 
         std::vector<uint8_t> body;
         body.push_back((uint8_t)decimals); body.push_back((uint8_t)flags);
         putU64(body, supply); putU64(body, backing);
-        putU16(body, (int)sym.size()); body.insert(body.end(), sym.begin(), sym.end());
-        putU16(body, (int)name.size()); body.insert(body.end(), name.begin(), name.end());
+        put_bytes16(body, sym, "symbol"); put_bytes16(body, name, "name");
 
         std::string sender_addr = zoobc::crypto::ZoobcAddress::Encode(kp.Value().public_key, "ZBC");
         json extra = {{"sender_address", sender_addr}, {"symbol", sym}, {"supply", supply},
                       {"backing", backing}, {"decimals", decimals}, {"flags", flags}};
         return run_transaction(params, config.tx_type, kp.Value().public_key, std::vector<uint8_t>{},
                                body, kp.Value(), KeyType::ZBC, extra, emit_error, "SUCCESS: Token issued!");
-    } catch (const std::exception& e) { emit_error(e.what()); return 1; }
+    } catch (const std::exception& e) { return fail(emit_error, exit_code::USAGE, e.what()); }
 }

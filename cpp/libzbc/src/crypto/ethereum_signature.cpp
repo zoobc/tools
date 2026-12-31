@@ -3,6 +3,7 @@
 
 #include "zoobc/crypto/ethereum_signature.h"
 #include "zoobc/crypto/hash.h"
+#include "zoobc/crypto/secp256k1_context.h"
 #include <secp256k1.h>
 #include <secp256k1_recovery.h>
 #include <cstring>
@@ -37,7 +38,7 @@ EthereumSignature& EthereumSignature::operator=(EthereumSignature&& other) noexc
 }
 
 void EthereumSignature::InitContext() {
-    ctx_ = secp256k1_context_create(SECP256K1_CONTEXT_SIGN | SECP256K1_CONTEXT_VERIFY);
+    ctx_ = NewSecp256k1Context(SECP256K1_CONTEXT_SIGN | SECP256K1_CONTEXT_VERIFY);
     if (!ctx_) {
         throw std::runtime_error("Failed to create secp256k1 context");
     }
@@ -526,7 +527,11 @@ Result<std::pair<RlpItem, size_t>> DecodeRlpItem(const std::vector<uint8_t>& dat
         for (size_t i = 0; i < len_bytes; ++i) {
             len = (len << 8) | data[pos + 1 + i];
         }
-        if (pos + 1 + len_bytes + len > data.size()) {
+        // Hunters' audit M-3 (2026-11-09, carried from 0.6.1): `pos + 1 + len_bytes + len` wrapped in size_t for an
+        // 8-byte length near 2^64, slipped past this check and built a vector from a reversed range, which throws
+        // std::length_error; the admission worker had no handler, so one nine-byte body stopped the node. The length
+        // is compared with what is left, never summed with the position.
+        if (len > data.size() - (pos + 1 + len_bytes)) {
             return Error{ErrorCode::InvalidArgument, "RLP: string length exceeds data"};
         }
         item.is_list = false;
@@ -560,7 +565,7 @@ Result<std::pair<RlpItem, size_t>> DecodeRlpItem(const std::vector<uint8_t>& dat
         for (size_t i = 0; i < len_bytes; ++i) {
             list_len = (list_len << 8) | data[pos + 1 + i];
         }
-        if (pos + 1 + len_bytes + list_len > data.size()) {
+        if (list_len > data.size() - (pos + 1 + len_bytes)) {   // M-3: compared, never summed with the position
             return Error{ErrorCode::InvalidArgument, "RLP: list length exceeds data"};
         }
         item.is_list = true;
@@ -686,6 +691,19 @@ bool MinimalRlpUint(const std::vector<uint8_t>& bytes, size_t max_size) {
     return bytes.size() <= max_size && (bytes.empty() || bytes[0] != 0);
 }
 
+// One of a signature's two 32-byte integers, r or s, appended in its fixed 32-byte place: leading zero bytes are
+// dropped, then the value is padded back to 32. A value that is still longer than 32 bytes is appended as it is, so the
+// signature built from it is not 65 bytes long and recovery refuses it; the parse itself does not fail, because whether
+// a message counts as an Ethereum carrier at all must not change (a message that stopped counting as one would be
+// judged as a plain message by this release and as a carrier by the one before).
+void AppendSignatureInteger(std::vector<uint8_t>& signature, const std::vector<uint8_t>& value) {
+    size_t first = 0;
+    while (first < value.size() && value[first] == 0) ++first;
+    const size_t length = value.size() - first;
+    if (length < 32) signature.insert(signature.end(), 32 - length, 0);
+    signature.insert(signature.end(), value.begin() + static_cast<std::ptrdiff_t>(first), value.end());
+}
+
 }  // anonymous namespace
 
 // Divide a big-endian wei amount by 1e10 (wei->atomic) at full precision, rejecting
@@ -768,13 +786,10 @@ Result<EthereumSignature::ParsedTransaction> EthereumSignature::ParseSignedTrans
         }
         // Typed txs carry yParity (0/1) directly (no EIP-155 v encoding).
         uint64_t y = RlpToUint64(root.items[v_idx].data);
-        std::vector<uint8_t> r = root.items[r_idx].data, s = root.items[s_idx].data;
-        while (r.size() < 32) r.insert(r.begin(), 0);
-        while (s.size() < 32) s.insert(s.begin(), 0);
         uint8_t recovery_id = static_cast<uint8_t>(y & 1);
         tx.signature.reserve(65);
-        tx.signature.insert(tx.signature.end(), r.begin(), r.end());
-        tx.signature.insert(tx.signature.end(), s.begin(), s.end());
+        AppendSignatureInteger(tx.signature, root.items[r_idx].data);
+        AppendSignatureInteger(tx.signature, root.items[s_idx].data);
         tx.signature.push_back(recovery_id + 27);
         return tx;
     }
@@ -804,12 +819,6 @@ Result<EthereumSignature::ParsedTransaction> EthereumSignature::ParseSignedTrans
 
     // Parse v, r, s
     uint64_t v = RlpToUint64(root.items[6].data);
-    std::vector<uint8_t> r = root.items[7].data;
-    std::vector<uint8_t> s = root.items[8].data;
-
-    // Pad r and s to 32 bytes
-    while (r.size() < 32) r.insert(r.begin(), 0);
-    while (s.size() < 32) s.insert(s.begin(), 0);
 
     // Extract chain_id from v (EIP-155)
     // v = chain_id * 2 + 35 + recovery_id (EIP-155)
@@ -827,10 +836,10 @@ Result<EthereumSignature::ParsedTransaction> EthereumSignature::ParseSignedTrans
         return Error{ErrorCode::InvalidArgument, "Invalid v value: " + std::to_string(v)};
     }
 
-    // Build 65-byte signature (r, s, recovery_id + 27)
+    // Build the 65-byte signature (r, s, recovery_id + 27); longer when r or s does not fit in 32 bytes
     tx.signature.reserve(65);
-    tx.signature.insert(tx.signature.end(), r.begin(), r.end());
-    tx.signature.insert(tx.signature.end(), s.begin(), s.end());
+    AppendSignatureInteger(tx.signature, root.items[7].data);
+    AppendSignatureInteger(tx.signature, root.items[8].data);
     tx.signature.push_back(recovery_id + 27);
 
     return tx;
@@ -982,16 +991,24 @@ Result<std::vector<uint8_t>> EthereumSignature::RecoverPublicKeyFromRawTx(
         return Error{hash_result.GetError()};
     }
 
-    // Create context for recovery
-    secp256k1_context* ctx = secp256k1_context_create(SECP256K1_CONTEXT_VERIFY);
-    if (!ctx) {
-        return Error{ErrorCode::CryptoError, "Failed to create secp256k1 context"};
-    }
-
-    // Parse recovery ID
+    // r and s each fit in 32 bytes once their leading zeros are dropped, or the signature is not the 65 bytes
+    // r || s || v: the byte read below as the recovery id would then be one of s, chosen by the sender, and
+    // libsecp256k1 aborts the process on an id outside 0..3. Refused before any library call, in every form the
+    // parser takes (legacy, EIP-155, EIP-2930, EIP-1559).
+    if (tx.signature.size() != 65)
+        return Error{ErrorCode::InvalidArgument, "Ethereum transaction signature r and s must each fit in 32 bytes"};
     int recovery_id = tx.signature[64];
     if (recovery_id >= 27) {
         recovery_id -= 27;
+    }
+    if (recovery_id < 0 || recovery_id > 3) {
+        return Error{ErrorCode::InvalidArgument, "Invalid signature recovery id"};
+    }
+
+    // Create context for recovery
+    secp256k1_context* ctx = NewSecp256k1Context(SECP256K1_CONTEXT_VERIFY);
+    if (!ctx) {
+        return Error{ErrorCode::CryptoError, "Failed to create secp256k1 context"};
     }
 
     // Parse signature

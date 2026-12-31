@@ -57,19 +57,19 @@ struct DecodedAddress {
 /// Decode any address the chain can hold. `hint` forces an interpretation; Auto detects.
 /// Fails rather than guesses: an address that matches no format, or whose checksum is wrong, is an
 /// error — never a coin-flip between two chains.
+/// Not consensus: rules token_name_not_address and bridge_withdrawal_credit read their own frozen copy of release
+/// 0.6.3's readings (util/address_text_063.h; test AddressText063 fails if a node source includes this header outside
+/// src/api and src/crypto), so this one may learn new formats and give better sentences. Its readers are the API
+/// (address parameters), the archival API, the tools and the genesis builder.
 Result<DecodedAddress> DecodeAddress(const std::string& address, AddressChain hint = AddressChain::Auto);
 
-/// Why a bridge withdrawal cannot be paid at `destination` (the text after "ZBW1|") on `chain` (the coin's chain in the
-/// genesis bridge_coin table); empty when it can. One rule for the chain (rule bridge_withdrawal_credit: refused at
-/// admission, a block carrying one is invalid) and for the keeper (tools/bridge.cpp), a pure function of the two strings:
-///   every chain      not empty, printable ASCII, no space and no '|' (the keepers' attestation value splits at '|')
-///   ethereum, bsc    an optional 0x and 40 hex digits: the 20-byte address the keeper signs a release to; in mixed
-///                    case the EIP-55 checksum must match (all lower or all upper case is plain hex)
-///   bitcoin          an address the custody's release builder can pay (BitcoinSignature::DecodeAddressWithType, as
-///                    tools/btc_txmaker.h address_to_script_pubkey reads it)
-///   solana           base58 of a 32-byte key
-/// A chain the code has no release format for (polkadot, cardano, ripple, tron, tezos) gets the first line only.
-std::string BridgeDestinationProblem(const std::string& chain, const std::string& destination);
+/// The decoder for an account a user names (a recipient, an escrow approver, a participant, an account to read):
+/// DecodeAddress, refusing what reads as an identifier but names no account, with ErrorCode::InvalidArgument (a
+/// caller must not try another reading): a ZooBC form whose prefix is not ZBC (an account), ZBS (a dataset) or ZNK
+/// (a node's own account, type 17: it sends node duties and receives nothing), so ZTX_ (a transaction id), ZBG_ and ZBR_ (gateway and relay machine keys); 64 hex
+/// characters unless `hint` is ZooBC (then the account of that key); an Ethereum address in mixed case whose EIP-55
+/// checksum fails.
+Result<DecodedAddress> DecodeAccountAddress(const std::string& address, AddressChain hint = AddressChain::Auto);
 
 }  // namespace crypto
 }  // namespace zoobc

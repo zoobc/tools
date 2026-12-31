@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci
 
+#include "zoobc/crypto/quantum_account.h"
 #include "zoobc/crypto/signature.h"
 #include "zoobc/crypto/ethereum_signature.h"
 #include "zoobc/crypto/bitcoin_signature.h"
@@ -91,27 +92,6 @@ Result<std::vector<uint8_t>> Signature::ExtractPublicKey(
     }
 
     return public_key;
-}
-
-Result<std::vector<uint8_t>> Signature::GenerateBlockSeed(
-    const std::vector<uint8_t>& previous_seed_hash,
-    const std::vector<uint8_t>& private_key) {
-    // Validate private key size
-    if (private_key.size() != crypto_sign_ed25519_SECRETKEYBYTES) {
-        return ZOOBC_ERROR(ErrorCode::InvalidPrivateKey,
-                           "Invalid private key size for block seed generation");
-    }
-
-    // Generate VRF signature of the previous seed hash
-    // This acts as a Verifiable Random Function - deterministic but unpredictable
-    auto signature_result = Sign(previous_seed_hash, private_key);
-    if (signature_result.IsErr()) {
-        return Error{signature_result.GetError()};
-    }
-
-    // The signature itself serves as the block seed
-    // In the Go implementation, this is the zedSecret.Sign(payload) result
-    return signature_result.Value();
 }
 
 // ==============================================================================
@@ -461,6 +441,16 @@ Result<bool> Signature::VerifySignature(
         }
     }
 
+    // A type with no verifier here has none anywhere: a node's own account (17) carries a key's HASH and is checked against
+    // node_key (TransactionValidator::VerifySignature). Read as a ZBC key, those 32 bytes could be anybody's.
+    {
+        int32_t raw_type = 0;
+        std::memcpy(&raw_type, account_address.data(), sizeof(int32_t));
+        if (raw_type == quantum_account::kAccountType) return quantum_account::Verify(payload, signature, account_address);
+        if (raw_type < 0 || raw_type > 16)
+            return ZOOBC_ERROR(ErrorCode::InvalidArgument, kNoVerifierForType);
+    }
+
     AccountType account_type = GetAccountType(account_address);
     bool is_compact = IsCompactAddress(account_address);
 
@@ -509,8 +499,9 @@ Result<bool> Signature::VerifySignature(
                               "Bitcoin P2WSH (script) accounts cannot sign transactions on ZooBC");
 
         case AccountType::EstoniaEidAccount:
-            return ZOOBC_ERROR(ErrorCode::Unimplemented,
-                              "Estonia eID signature verification not implemented");
+            // A verdict, not Unimplemented, which IsLocalFault takes for this node's own fault: no node can check one.
+            return ZOOBC_ERROR(ErrorCode::InvalidArgument,
+                              "Estonia eID accounts cannot sign transactions on ZooBC");
 
         case AccountType::PolkadotAccount:
             // sr25519 (Schnorrkel) over the tx hash with signing context "substrate", against the

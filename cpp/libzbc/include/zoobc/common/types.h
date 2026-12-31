@@ -114,8 +114,8 @@ enum class TransactionType : uint32_t {
     EquivocationReport        = 60,     // 11 F6 (c): two signed headers by one producer over one parent; fee-free duty, charges the producer a miss (rule equivocation_miss)
     // The pre-genesis roll call (owner decision 2026-10-27, j51; consensus/roll_call.h): a GENESIS seat's node answers
     // that it runs this chain's genesis. Fee-free duty signed by the node key, empty body; valid only in blocks
-    // 1 .. roll_call_blocks, once per seat. A seat that has not answered is not drawn from block 2 and leaves the
-    // registry at the window's last block (never below three seats).
+    // 1 .. roll_call_blocks, once per seat. A seat that has not answered is not drawn from block 3 (an answer in block k counts
+    // from the draw of block k + 2) and leaves the registry at the window's last block (never below three seats).
     RollCall                  = 61,
     // A registered node that voted both ways on one spine block candidate (owner decision 2026-11-04, A7): its spine
     // signature on the candidate's signed header bytes and its non-signing statement on the same candidate. Fee-free
@@ -123,12 +123,48 @@ enum class TransactionType : uint32_t {
     // spine_equivocation_report). Signing two different candidates at one height is NOT reportable: a node freed by
     // non-signing statements may sign a new candidate.
     SpineEquivocationReport   = 62,
+    // The claimable voucher (owner decision D135, rule claimable_voucher; transaction/voucher.h). CreateVoucher holds ZBC
+    // under claim keys the creator's wallet makes; ClaimVoucher, signed by one of those keys, pays it to the account the
+    // envelope names. Bodies, little-endian:
+    //   CreateVoucher: lifetime_blocks(u32) | count(u16, 1..VOUCHER_MAX_PER_TX) | count x [claim_key(32) | amount(i64)]
+    //   ClaimVoucher:  create_tx_id(i64), the id of the CreateVoucher that made the voucher of the signing key
+    // Rule voucher_holds_tokens (bundle 607): CreateVoucher's token form names a genesis coin or a user token once,
+    //   lifetime_blocks(u32) | count(u16) | token_id(i64) | count x [claim_key(32) | units(i64)]
+    // Rule voucher_life_extended (bundle 607): ExtendVoucher, from any account, pays a waiting voucher more blocks,
+    //   ExtendVoucher: create_tx_id(i64) | claim_key(32) | extra_blocks(u32)
+    CreateVoucher             = 63,
+    ClaimVoucher              = 64,
+    ExtendVoucher             = 65,
+    // The one blocking model (owner decisions D204, D206-D209; rule block_lines, bundle 700; transaction/block_lines.h,
+    // docs/BLOCKING.md): the sender writes or removes up to 32 lines of its own list "block or allow, a kind or everything,
+    // from everybody, me or an account". Body: count(u8, 1..32) | count x [op(u8) | kind(u8) | who(u8) | entry(32, who 2)].
+    // It replaces SetTransactPolicy (50) and the sender lists from the rule's height. Never itself judged.
+    SetBlockLines             = 66,
+    // Rule escrow_approved_by_fact (bundle 700, D137): ApproveEscrowWhen, from an escrow's approver: approve it when a fact the
+    //   chain proves is seen (a height, an event decided with a value, an app decided, a payment, another escrow approved);
+    //   body in transaction/escrow_trigger.h.
+    ApproveEscrowWhen         = 68,
+    // Rule outside_sources (bundle 700, D151): DeclareSource, an outside source the registry nodes fetch at its rounds and
+    //   attest (AttestEvent ZBSRC1:<source id>:<round height>); body in transaction/outside_source.h.
+    DeclareSource             = 69,
+    // The response allowance (owner decisions D125, D202, rule reply_allowance; transaction/reply_allowance.h). An offer
+    // holds ZBC that its recipient may spend only on the fees of its replies to the offer; a reply names the offer and
+    // its fee comes out of what is left, so an account that holds nothing can answer. Bodies, little-endian:
+    //   OfferReplyAllowance: amount(i64, > 0) | replies(u16, 1..ALLOWANCE_MAX_REPLIES) | lifetime_blocks(u32,
+    //                        2..ALLOWANCE_MAX_LIFETIME_BLOCKS), exactly 14 bytes; the recipient (another account) may reply
+    //   AllowanceReply:      offer_tx_id(i64), exactly 8 bytes; the recipient is the offer's sender; the message answers
+    OfferReplyAllowance       = 70,
+    AllowanceReply            = 71,
     QueueAttendance           = 59,     // a QUEUED node proves it is online: body = block_height(4 LE) | block_hash(32) of a block at most 120 blocks old; signed by the node key; fee drained from the node's stake (owner decision 2026-10-19, rule queue_attendance)
     NodeRegistrationUpdate    = 258,    // UpdateNodeRegistrationTransaction [2,1,0,0]
     RemoveAccountDataset      = 259,    // RemoveAccountDatasetTransaction [3,1,0,0]
     LiquidPaymentStop         = 262,    // LiquidPaymentStopTransaction [6,1,0,0]
     FeeVoteReveal             = 263,    // FeeVoteRevealVoteTransaction [7,1,0,0]
     EscrowRequest             = 260,    // EscrowRequestTransaction [4,1,0,0] - Recipient-initiated escrow
+    // A stop order (rule exchange_stop_orders): an order that sleeps until the market's trades reach its trigger price and
+    // is then placed by the network itself. Body (43 bytes exactly, little-endian): the 34 bytes of a PlaceOrder, then
+    // trigger_price(i64, > 0) | trigger_direction(u8: 0 = fire on a fill at or below the trigger, 1 = at or above).
+    PlaceStopOrder            = 278,    // [22,1,0,0]
     // The payer an EscrowRequest names declines it, with a reason (owner decision 2026-09-23). Gated by
     // the `escrow_request` activation height. Body: request_id(8 LE) | reason_len(u16 LE) | reason
     // (UTF-8, at most ESCROW_REQUEST_DECLINE_REASON_MAX bytes, no NUL). docs/escrow-message-spec.md.
@@ -165,7 +201,7 @@ enum class TransactionType : uint32_t {
 };
 
 // Node-signed, FEE-EXEMPT transaction types. A node votes/attests from its own key
-// (00000000 + node_public_key), and that account holds no balance — the owner's funds live in the
+// (address type 17: 11000000 + the key hash), and that account holds no balance — the owner's funds live in the
 // wallet and never touch the node. So these types pay no fee and must skip the balance gate.
 //
 // Skipping the balance gate is safe ONLY because the authoritative "is the sender really a
@@ -223,7 +259,7 @@ enum class TxCategory : uint8_t {
     NodeInfra = 6,      // node registration + gateway/archival/relay registry
     Bridge = 7,         // cross-chain attestation / mint
     Governance = 8,     // fee votes + signed-release governance
-    None = 255,         // uncategorized / always-allowed (Empty, SetTransactPolicy itself, admin)
+    None = 255,         // uncategorized / always-allowed (Empty, SetTransactPolicy itself, SetBlockLines, admin)
 };
 constexpr int kTxCategoryCount = 9;   // Payments..Governance
 
@@ -235,6 +271,8 @@ inline TxCategory TransactionCategoryOf(TransactionType t) {
         case TransactionType::LiquidPaymentStop: case TransactionType::CreateTrigger:
         case TransactionType::CancelTrigger: case TransactionType::ScheduledTransfer:
         case TransactionType::CancelSchedule: case TransactionType::ReassignSchedule:
+        case TransactionType::CreateVoucher: case TransactionType::ClaimVoucher: case TransactionType::ExtendVoucher:
+        case TransactionType::OfferReplyAllowance: case TransactionType::AllowanceReply:
             return TxCategory::Payments;
         case TransactionType::CreateApp: case TransactionType::JoinApp:
         case TransactionType::AppMove: case TransactionType::ResignApp:
@@ -246,7 +284,7 @@ inline TxCategory TransactionCategoryOf(TransactionType t) {
             return TxCategory::Tokens;
         case TransactionType::CreateSwapOffer: case TransactionType::AcceptSwapOffer:
         case TransactionType::CancelSwapOffer: case TransactionType::CreateMarket:
-        case TransactionType::PlaceOrder: case TransactionType::CancelOrder:
+        case TransactionType::PlaceOrder: case TransactionType::CancelOrder: case TransactionType::PlaceStopOrder:
             return TxCategory::Exchange;
         case TransactionType::SetupAccountDataset: case TransactionType::RemoveAccountDataset:
         case TransactionType::AddPrepaidStorage: case TransactionType::StoreFile: case TransactionType::FundStoredFile:
@@ -258,6 +296,7 @@ inline TxCategory TransactionCategoryOf(TransactionType t) {
             return TxCategory::DataStorage;
         case TransactionType::ApprovalEscrow: case TransactionType::EscrowRequest:
         case TransactionType::DeclineEscrowRequest: case TransactionType::MultiSignature:
+        case TransactionType::ApproveEscrowWhen:
             return TxCategory::EscrowMultisig;
         case TransactionType::QueueAttendance: case TransactionType::EquivocationReport: case TransactionType::RollCall:
         case TransactionType::SpineEquivocationReport:
@@ -390,6 +429,14 @@ inline const char* TransactionTypeToString(TransactionType type) {
         case TransactionType::EquivocationReport: return "EquivocationReportTransaction";
         case TransactionType::RollCall: return "RollCallTransaction";
         case TransactionType::SpineEquivocationReport: return "SpineEquivocationReportTransaction";
+        case TransactionType::CreateVoucher: return "CreateVoucherTransaction";
+        case TransactionType::ClaimVoucher: return "ClaimVoucherTransaction";
+        case TransactionType::ExtendVoucher: return "ExtendVoucherTransaction";
+        case TransactionType::OfferReplyAllowance: return "OfferReplyAllowanceTransaction";
+        case TransactionType::AllowanceReply: return "AllowanceReplyTransaction";
+        case TransactionType::SetBlockLines: return "SetBlockLinesTransaction";
+        case TransactionType::ApproveEscrowWhen: return "ApproveEscrowWhenTransaction";
+        case TransactionType::DeclareSource: return "DeclareSourceTransaction";
         case TransactionType::TransferDataset: return "TransferDatasetTransaction";
         case TransactionType::SetDatasetPolicy: return "SetDatasetPolicyTransaction";
         case TransactionType::AcceptDataset: return "AcceptDatasetTransaction";
@@ -414,6 +461,7 @@ inline const char* TransactionTypeToString(TransactionType type) {
         case TransactionType::LiquidPaymentStop: return "LiquidPaymentStopTransaction";
         case TransactionType::FeeVoteReveal: return "FeeVoteRevealVoteTransaction";
         case TransactionType::EscrowRequest: return "EscrowRequestTransaction";
+        case TransactionType::PlaceStopOrder: return "PlaceStopOrderTransaction";
         case TransactionType::DeclineEscrowRequest: return "DeclineEscrowRequestTransaction";
         case TransactionType::RemoveNodeRegistration: return "RemoveNodeRegistrationTransaction";
         case TransactionType::ClaimNodeRegistration: return "ClaimNodeRegistrationTransaction";

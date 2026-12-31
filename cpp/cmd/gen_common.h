@@ -12,6 +12,8 @@
 #include <cstdio>
 #include <unistd.h>
 
+#include "zoobc/tools/typed_keys.h"
+
 namespace zbctool {
 
 // The exit codes every tool shares (tools/tx_common.h exit_code, tools/README.md "Exit codes"): 0 ok, 1 internal,
@@ -42,6 +44,27 @@ inline Mode parse_mode(int argc, char** argv) {
 // True if `a` is one of the shared flags (so a tool can skip them when reading its positionals).
 inline bool is_mode_flag(const std::string& a) {
     return a == "-h" || a == "--help" || a == "-v" || a == "--verbose" || a == "--json";
+}
+
+// An argument that is an option: it begins with '-' and is more than "-" (which names standard input). A tool never
+// acts on an option it does not know: it refuses it with one line and exit 2, before it reads a key, writes a file,
+// starts or sends anything (the owner's ruling of 1 Dec 2026, R3-2).
+// `tool` may be argv[0]: its last path part names the tool.
+inline bool is_option(const std::string& a) { return a.size() > 1 && a[0] == '-'; }
+inline std::string tool_name(const char* tool) {
+    const std::string t = tool ? tool : "";
+    const auto s = t.find_last_of('/');
+    return s == std::string::npos ? t : t.substr(s + 1);
+}
+inline int refuse_option(const char* tool, const std::string& a) {
+    const std::string n = tool_name(tool);
+    std::fprintf(stderr, "%s: unknown option %s (%s --help)\n", n.c_str(), zoobc::tools::without_typed_keys(a).c_str(), n.c_str());
+    return kExitUsage;
+}
+inline int refuse_missing_value(const char* tool, const std::string& a) {
+    const std::string n = tool_name(tool);
+    std::fprintf(stderr, "%s: %s needs a value (%s --help)\n", n.c_str(), zoobc::tools::without_typed_keys(a).c_str(), n.c_str());
+    return kExitUsage;
 }
 
 }  // namespace zbctool

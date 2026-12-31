@@ -9,6 +9,7 @@
 #include <vector>
 #include <string>
 #include <unordered_set>
+#include "zoobc/model/node_account.h"
 #include "zoobc/model/transaction.h"
 #include "zoobc/common/types.h"
 #include "zoobc/common/result.h"
@@ -42,6 +43,9 @@ public:
     // The seconds after tx.timestamp within which a block may carry the transaction: the stated
     // expiry for a version-3 transaction (capped), the hour for every other.
     static int64_t ExpiryWindow(const model::Transaction& tx);
+    // The last second at which it may be mined: its date plus that window. The date is its signer's and may be any
+    // number: a sum past the largest one is the largest one, never a wrapped (negative) moment.
+    static int64_t LastSecond(const model::Transaction& tx);
     static constexpr uint32_t BODY_LENGTH_SIZE = 4;
     static constexpr uint32_t SIGNATURE_SIZE = 64;           // NodeSignature / ZBCSignatureLength
     static constexpr uint32_t MESSAGE_LENGTH_SIZE = 4;
@@ -72,10 +76,16 @@ public:
     static constexpr int32_t ACCOUNT_TYPE_RIPPLE  = 14;  // ZXRP — secp256k1 + HASH160 addr (verifies like BTC)
     static constexpr int32_t ACCOUNT_TYPE_TRON     = 15; // ZTRX — secp256k1 + Keccak addr (verifies like ETH)
     static constexpr int32_t ACCOUNT_TYPE_TEZOS    = 16; // ZXTZ — ed25519 tz1 (verifies as ed25519)
+    // A node's own account: the hash of its key. It sends duties and nothing else, and nothing can be sent to it: it is in
+    // no list of accounts below, on purpose (model/node_account.h).
+    static constexpr int32_t ACCOUNT_TYPE_NODE     = model::kNodeAccountType;
+    // An account that signs with Ed25519 and ML-DSA-44 together (crypto/quantum_account.h, rule quantum_accounts, 0.7.3).
+    static constexpr int32_t ACCOUNT_TYPE_QUANTUM  = 18;
 
     // Signature lengths for different account types (Go: common/constant/signature.go)
     static constexpr uint32_t ZBC_SIGNATURE_LENGTH = 64;      // Ed25519
     static constexpr uint32_t ETH_SIGNATURE_LENGTH = 65;      // ECDSA + recovery byte
+    static constexpr uint32_t QUANTUM_SIGNATURE_LENGTH = 3828;     // both public keys and both signatures
     static constexpr uint32_t ESTONIA_EID_SIGNATURE_LENGTH = 96;   // Go's EstoniaEidSignatureLength (no verifier here)
 
     // Address sizes for different account types (without type prefix)
@@ -190,12 +200,9 @@ public:
     // 0.6.0 has the rule at 0).
     static constexpr const char* kBareAccountRefused = "accounts are typed: a bare 32-byte key is not an account on this chain";
     static bool BareAccountsRefused();
-    // The node key of a node's typed node-key account (00000000 || 32-byte node key), the account a node signs its
-    // duties with; empty for any other account.
-    static std::vector<uint8_t> NodeKeyOfAccount(const std::vector<uint8_t>& a) {
-        if (a.size() == 36 && a[0] == 0 && a[1] == 0 && a[2] == 0 && a[3] == 0) return std::vector<uint8_t>(a.begin() + 4, a.end());
-        return {};
-    }
+    // The key hash of a node's own account (type 17, model/node_account.h), the account a node sends its duties from;
+    // empty for any other account.
+    static std::vector<uint8_t> NodeKeyOfAccount(const std::vector<uint8_t>& a) { return model::KeyHashOfNodeAccount(a); }
     // ONE LIST (owner decisions 1, 2, 3, 7, 8 of 2026-10-30): the account types that can sign a transaction. Everything
     // the node verifies is here, P2SH (6) included (the BIP49 single-key form). Not here, so never a recipient of value,
     // an escrow approver, a node owner or a group member: Empty (2), Estonia eID (3, no verifier), BTC P2WSH (8, a
@@ -234,7 +241,12 @@ public:
         "a full-key account form (an Ethereum or Tron key, a Bitcoin key) is not an account: no transaction can be sent "
         "from it; name the 20-byte address (rule canonical_account_forms)";
 
-    static bool IsSigningAccountType(int32_t t) {
+    // Whether accounts of type 18 exist in the block at `at_height` (rule quantum_accounts). Below its height the type is
+    // unknown, as it is to a 0.7.2 node, and every site must answer as that node does.
+    static bool QuantumAccountsActive(uint32_t at_height);
+
+    static bool IsSigningAccountType(int32_t t, uint32_t at_height) {
+        if (t == ACCOUNT_TYPE_QUANTUM) return QuantumAccountsActive(at_height);
         switch (t) {
             case ACCOUNT_TYPE_ZBC: case ACCOUNT_TYPE_BTC: case ACCOUNT_TYPE_ETH: case ACCOUNT_TYPE_BTC_P2PKH:
             case ACCOUNT_TYPE_BTC_P2SH: case ACCOUNT_TYPE_BTC_P2WPKH: case ACCOUNT_TYPE_BTC_P2TR:
@@ -247,10 +259,10 @@ public:
     }
     // The address form of the same question. A bare legacy key is a ZBC key (signs); anything shorter than a type is
     // nothing; otherwise the type decides.
-    static bool IsNonSigningAccountAddress(const std::vector<uint8_t>& a) {
+    static bool IsNonSigningAccountAddress(const std::vector<uint8_t>& a, uint32_t at_height) {
         if (IsBareLegacyKey(a)) return BareAccountsRefused();   // typed_accounts_only: a bare key is not an account
         if (a.size() < ACCOUNT_TYPE_SIZE) return true;
-        return !IsSigningAccountType(ReadInt32LE(a.data()));
+        return !IsSigningAccountType(ReadInt32LE(a.data()), at_height);
     }
     static bool IsEmptyAccountAddress(
         const std::vector<uint8_t>& account_address);
@@ -265,6 +277,18 @@ public:
         if (n < 4 || n > 5) return false;
         auto up = [](char c) { return static_cast<char>(std::toupper(static_cast<unsigned char>(c))); };
         return up(symbol.front()) == 'Z' || up(symbol.back()) == 'Z';
+    }
+
+    // The native coin's own symbol. ZBC is three letters: it escapes the Z-namespace rule (4-5 chars)
+    // and it is not another chain's well-known asset, so a user token called "ZBC" was issued on devnet
+    // on 2026-11-09 (block 2903, token id 4626532156626915794). The native coin is token id 0; a token
+    // that shares its ticker creates no money, only confusion in every list that shows the symbol
+    // alone. Refused at admission and at execution under rule native_symbol_reserved (bundle 603),
+    // so a node re-syncing devnet still accepts the block that carries that token.
+    static bool IsNativeTokenSymbol(const std::string& symbol) {
+        if (symbol.size() != 3) return false;
+        auto up = [](char c) { return static_cast<char>(std::toupper(static_cast<unsigned char>(c))); };
+        return up(symbol[0]) == 'Z' && up(symbol[1]) == 'B' && up(symbol[2]) == 'C';
     }
 
     // Token symbol must be uppercase ASCII A-Z / 0-9, length 2-10. Forbidding lowercase +
@@ -290,13 +314,21 @@ public:
     // two implementations could disagree about. `why` receives the first rule violated.
     //
     // `refuse_address` (rule token_name_not_address, owner decision 11 of 2026-10-30, devnet test D21): a
-    // name that the node's own address parser reads as an address of ANY account kind is refused too:
-    // crypto::DecodeAddress (the decoder behind the API's address parameters and the tools: ZBC_/ZBS_ text
-    // with any separators or none, any case; Ethereum 0x; every Bitcoin form; Solana; Polkadot; Cardano;
-    // Ripple; Tron; Tezos; a bare 64-hex key) or the raw typed account in hex (72 hex digits, 0x optional,
-    // the 36-byte form the API also takes). A wallet that parses a token name could otherwise read it as an
-    // address. Callers pass RuleClock::Active("token_name_not_address", height).
-    static bool HasValidTokenNameShape(const std::string& name, std::string* why = nullptr, bool refuse_address = false);
+    // name that the node's address parser of release 0.6.3 reads as an address of ANY account kind is refused too:
+    // address_text_063::TokenNameReadsAsAddress, that parser frozen with its helpers (src/util/address_text_063.cpp:
+    // ZBC_/ZBS_ text with any separators or none, any case; Ethereum 0x; every Bitcoin form; Solana; Polkadot; Cardano
+    // enterprise; Ripple; Tron; Tezos; a bare 64-hex key), never crypto::DecodeAddress, which the API and the tools may
+    // improve; or the raw typed account in hex (72 hex digits, 0x optional, the 36-byte form the API also takes). A wallet
+    // that parses a token name could otherwise read it as an address. Callers pass
+    // RuleClock::Active("token_name_not_address", height).
+    // `refuse_tron_ss58` (rule token_name_not_tron_ss58_address, bundle 700; with `refuse_address`): a name that is a
+    // Tron or SS58 address is refused whatever its first letters (address_text_070::TronOrSs58Address, frozen), where
+    // 0.6.3's parser missed those beginning like a Bitcoin bech32, Cardano or Tezos address. Callers pass
+    // RuleClock::Active("token_name_not_tron_ss58_address", height).
+    // `refuse_quantum` (rule quantum_accounts, bundle 703; with `refuse_address`): the text of a quantum account's address
+    // (crypto::quantum_account::ReadsAsAddress), which neither frozen parser knows. Callers pass QuantumAccountsActive(height).
+    static bool HasValidTokenNameShape(const std::string& name, std::string* why = nullptr, bool refuse_address = false,
+                                       bool refuse_tron_ss58 = false, bool refuse_quantum = false);
     static constexpr size_t kMaxTokenNameBytes = 64;
 
     /**
@@ -363,23 +395,23 @@ public:
     static std::vector<uint8_t> GetSendZBCBodyBytes(int64_t amount);
     static Result<int64_t> ParseSendZBCBodyBytes(const std::vector<uint8_t>& body_bytes);
 
-    // NodeRegistration body: NodePublicKey + AccountAddress + LockedBalance + POOWN
-    // Go: common/transaction/nodeRegistration.go - GetBodyBytes/ParseBodyBytes
+    // NodeRegistration body: typed node key (type(1) ‖ key) + AccountAddress + LockedBalance + POOWN
     static std::vector<uint8_t> GetNodeRegistrationBodyBytes(
-        const std::vector<uint8_t>& node_public_key,
+        const std::vector<uint8_t>& typed_node_key,
         const std::vector<uint8_t>& account_address,  // Full address with type prefix
         int64_t locked_balance,
         const std::vector<uint8_t>& proof_of_ownership);
     static Result<model::NodeRegistrationTransactionBody> ParseNodeRegistrationBodyBytes(
         const std::vector<uint8_t>& body_bytes);
 
-    // UpdateNodeRegistration body: NodePublicKey + LockedBalance + POOWN
-    // Go: common/transaction/nodeRegistrationUpdate.go - GetBodyBytes/ParseBodyBytes
+    // UpdateNodeRegistration body: key hash(32) + LockedBalance(8) + new key (0x00: none; else type(1) ‖ key) + POOWN
     static std::vector<uint8_t> GetUpdateNodeRegistrationBodyBytes(
         const std::vector<uint8_t>& node_public_key,
         int64_t locked_balance,
         const std::vector<uint8_t>& proof_of_ownership,
-        const std::vector<uint8_t>& new_node_public_key = {});   // rule node_key_rotation (20 F4)
+        const std::vector<uint8_t>& new_typed_node_key = {});   // rule node_key_rotation (20 F4)
+    // Rule node_raise_by_owner: key hash(32) + LockedBalance(8) and nothing more, the owner's raise without a proof.
+    static std::vector<uint8_t> GetNodeRaiseBodyBytes(const std::vector<uint8_t>& node_public_key, int64_t locked_balance);
     // EquivocationReport (type 60, 11 F6 (c) T2)
     static std::vector<uint8_t> GetEquivocationReportBodyBytes(const std::vector<uint8_t>& header1, const std::vector<uint8_t>& signature1,
                                                                const std::vector<uint8_t>& header2, const std::vector<uint8_t>& signature2);
@@ -414,6 +446,17 @@ public:
         const std::vector<uint8_t>& escrowed_transaction_hash);
     static Result<model::ApprovalEscrowTransactionBody> ParseApprovalEscrowBodyBytes(
         const std::vector<uint8_t>& body_bytes);
+    // Rule escrow_every_kind: the approval of an escrow on a Deferred kind states the size of the effect it applies, in
+    // a 42-byte body: approval(4) | hash(32) | effect_bytes(u32 LE) | effect_actions(u16 LE). The parser above reads
+    // both forms (`stated` says which); the validator refuses this one below the rule and on a reject or an expire.
+    static constexpr uint32_t APPROVAL_ESCROW_STATED_BODY_SIZE = APPROVAL_ESCROW_BODY_SIZE + 4 + 2;
+    static std::vector<uint8_t> GetApprovalEscrowBodyBytes(
+        model::EscrowApproval approval,
+        const std::vector<uint8_t>& escrowed_transaction_hash,
+        uint32_t effect_bytes, uint16_t effect_actions);
+    // The figures a 42-byte ApprovalEscrow states (false and zeros for any other transaction). What a block counts for
+    // it beside its own bytes (util/block_size.h) and its own one in the transaction ceiling (batch::CeilingCount).
+    static bool StatedEffect(const model::Transaction& tx, uint32_t& effect_bytes, uint16_t& effect_actions);
 
     // ========================================================================
     // Escrow Request Body Serialization (ZooBC extension)
@@ -499,6 +542,7 @@ public:
     //       address being a HASH160 (Bitcoin legacy, P2PKH, P2SH, P2WPKH, Ripple), so 99 or 131 bytes; also
     //       P2WSH, a script hash that cannot sign
     //   96  Estonia eID (Go's length; nothing verifies it, so it cannot send)
+    //   0   a node's own account (17): the typed node signature, 65 or 2,421 bytes by its first byte
     // Empty, DataSet and unknown types, none of which can send, get 64.
     static uint32_t GetSignatureLength(int32_t account_type);
 
@@ -533,17 +577,10 @@ public:
     static Result<model::FeeVoteCommitTransactionBody> ParseFeeVoteCommitBodyBytes(
         const std::vector<uint8_t>& body_bytes);
 
-    // FeeVoteReveal body: FeeVoteInfo (44 bytes) + VoterSignature (64 bytes) = 108 bytes
-    // FeeVoteInfo = RecentBlockHash(32) + RecentBlockHeight(4) + FeeVote(8) = 44
-    // Go: common/transaction/feeVoteReveal.go - GetBodyBytes/ParseBodyBytes
-    // The 44 FeeVoteInfo bytes = RecentBlockHash(32) ‖ RecentBlockHeight(4 LE) ‖ FeeVote(8 LE): the
-    // message the voter signs (voter_signature = Ed25519 by the sender over exactly these bytes, Go
-    // feeVoteReveal.go GetFeeVoteInfoBytes) and the prefix of the reveal body. One serializer for
-    // signer (tools), body builder and verifier (validator), so they cannot drift.
+    // FeeVoteReveal body = the 44 FeeVoteInfo bytes: RecentBlockHash(32) ‖ RecentBlockHeight(4 LE) ‖ FeeVote(8 LE). The
+    // commitment is their SHA3-256; the vote is signed by the transaction's signature, which covers the body.
     static std::vector<uint8_t> GetFeeVoteInfoBytes(const model::FeeVoteInfo& vote_info);
-    static std::vector<uint8_t> GetFeeVoteRevealBodyBytes(
-        const model::FeeVoteInfo& vote_info,
-        const std::vector<uint8_t>& voter_signature);
+    static std::vector<uint8_t> GetFeeVoteRevealBodyBytes(const model::FeeVoteInfo& vote_info);
     static Result<model::FeeVoteRevealTransactionBody> ParseFeeVoteRevealBodyBytes(
         const std::vector<uint8_t>& body_bytes);
 

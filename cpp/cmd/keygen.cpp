@@ -7,12 +7,16 @@
 #include <vector>
 #include "zoobc/crypto/signature.h"
 #include "gen_common.h"
+#include "zoobc/common/no_core_dump.h"
+#include "zoobc/tools/typed_keys.h"
 
 // zbc-key-gen — generate raw Ed25519 keypair(s). Shared I/O standard (gen_common.h):
 // JSON by default (machine/script), human when run in a terminal, -v forces human, --json forces
 // JSON, --help/-h prints help.
 
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
+    zoobc::tools::note_typed_and_guard_stderr(argc, argv);
     auto mode = zbctool::parse_mode(argc, argv);
     if (mode.help) {
         std::cerr << "Usage: zbc-key-gen [count] [-v|--verbose] [--json]\n"
@@ -25,6 +29,7 @@ int main(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (zbctool::is_mode_flag(a)) continue;
+        if (zbctool::is_option(a)) return zbctool::refuse_option(argv[0], a);
         int n = std::atoi(a.c_str());
         if (n >= 1 && n <= 100) num_keys = n;
         else { std::cerr << "Error: count must be between 1 and 100\n"; return zbctool::kExitUsage; }

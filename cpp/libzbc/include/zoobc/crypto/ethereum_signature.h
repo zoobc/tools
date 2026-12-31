@@ -162,7 +162,7 @@ public:
         std::vector<uint8_t> value_be;   // Full-precision big-endian wei (no 64-bit cap)
         std::vector<uint8_t> data;       // Input data
         uint64_t chain_id;               // EIP-155 chain ID (0 for legacy)
-        std::vector<uint8_t> signature;  // 65 bytes (r, s, v)
+        std::vector<uint8_t> signature;  // 65 bytes (r, s, v); longer when r or s does not fit in 32 bytes (recovery refuses it)
         // Typed-transaction support (EIP-2718): 0 = legacy/EIP-155, 1 = EIP-2930,
         // 2 = EIP-1559 (MetaMask's default). For typed txs gas_price holds maxFeePerGas.
         int tx_type = 0;

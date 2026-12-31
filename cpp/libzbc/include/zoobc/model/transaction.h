@@ -24,7 +24,11 @@ enum class EscrowStatus : int32_t {
     Approved = 1,
     Rejected = 2,
     Expired  = 3,
-    Declined = 4   // the recipient refused it (DeclineEscrowRequest, type 516, escrow target); decline_reason holds why
+    Declined = 4,  // the recipient refused it (DeclineEscrowRequest, type 516, escrow target); decline_reason holds why
+    // Rule escrow_every_kind: the approver approved, and the escrowed transaction's effect could no longer be applied at
+    // the approval's height (the state it needed had moved, a rule of that height refuses it, or it would take more than
+    // was held): the hold went back to the sender and the commission to the approver; the outcome of the approval says why.
+    NotApplied = 5
 };
 
 // Escrow approval enum (matches Go model.EscrowApproval)
@@ -54,6 +58,13 @@ struct Escrow {
     int64_t escrow_request_id;                     // Reference to EscrowRequest (if from request)
     int64_t token_id;                              // 0 = ZBC escrow; else the escrowed token (amount in token units; commission/fee stay ZBC)
     std::string decline_reason;                    // the recipient's reason (status Declined), else empty
+    // Rule escrow_every_kind: the ZBC an escrow on a Deferred kind holds beside a token hold (`amount` is then the token
+    // units, `token_id` the token). 0 for SendZBC, TransferToken and a ZBC-only hold (whose ZBC is `amount`).
+    int64_t zbc_hold;
+    // Rule escrow_every_kind: how deep the chain of escrowed approvals is at this escrow, fixed when it was registered (1 for
+    // an escrow on anything but an approval; an escrow on an approval of escrow E0 has E0's depth + 1 when E0's record is
+    // in state then, else 1). 0 on a row that never had it (another kind's escrow, a row from before the rule): read as 1.
+    int32_t chain_depth;
 
     Escrow()
         : id(0),
@@ -65,7 +76,9 @@ struct Escrow {
           latest(false),
           multi_party(false),
           escrow_request_id(0),
-          token_id(0) {}
+          token_id(0),
+          zbc_hold(0),
+          chain_depth(0) {}
 };
 
 // ProofOfOwnership structure (matches Go model.ProofOfOwnership)
@@ -169,8 +182,11 @@ struct SwapOffer {
 // Price is quote-atomic units per 1 base-atomic unit, scaled by PRICE_SCALE (1e8): the quote needed for
 // `amount` base = amount * price / PRICE_SCALE (computed in int128 to avoid overflow). token_id 0 = ZBC.
 enum class OrderSide   : int32_t { Buy = 0, Sell = 1 };
-enum class OrderStatus : int32_t { Open = 0, Filled = 1, Cancelled = 2, Expired = 3 };
-enum class MarketStatus: int32_t { Active = 0, Pruned = 1 };
+// Sleeping (rule exchange_stop_orders): a stop order waiting for its trigger; in no book, its funds held.
+enum class OrderStatus : int32_t { Open = 0, Filled = 1, Cancelled = 2, Expired = 3, Sleeping = 4 };
+// Pruning (rule block_step_caps): the prune has decided the market and refunds its resting orders in parts; no order is
+// placed in it, and it is Pruned with its last refund.
+enum class MarketStatus: int32_t { Active = 0, Pruned = 1, Pruning = 2 };
 
 struct CreateMarketTransactionBody {  // base/quote tokens + a rent deposit (pay-to-persist)
     int64_t base_token_id; int64_t quote_token_id; int64_t deposit;
@@ -179,6 +195,11 @@ struct CreateMarketTransactionBody {  // base/quote tokens + a rent deposit (pay
 struct PlaceOrderTransactionBody {
     int64_t market_id; int32_t side; int64_t price; int64_t amount; uint8_t flags; int64_t expiry;
     PlaceOrderTransactionBody() : market_id(0), side(0), price(0), amount(0), flags(0), expiry(0) {}
+};
+// PlaceStopOrder (rule exchange_stop_orders): a PlaceOrder's 34 bytes, then trigger_price(8) and trigger_direction(1).
+struct PlaceStopOrderTransactionBody {
+    PlaceOrderTransactionBody order; int64_t trigger_price; uint8_t trigger_direction;
+    PlaceStopOrderTransactionBody() : trigger_price(0), trigger_direction(0) {}
 };
 struct CancelOrderTransactionBody { int64_t order_id; CancelOrderTransactionBody() : order_id(0) {} };
 
@@ -195,14 +216,29 @@ struct Order {   // versioned table 'order_book', keyed (id, block_height)
     OrderSide side; int64_t price; int64_t amount; int64_t remaining;
     OrderStatus status; uint32_t block_height; bool latest;
     int64_t expiry;   // absolute unix seconds; 0 = good-till-cancelled. Swept at block apply.
+    // Rule exchange_stop_orders: a stop order's trigger, its direction (0 = at or below, 1 = at or above), the block it
+    // fired in (0 while asleep) and its flags byte (bit 0: a market order); all 0 on a plain order.
+    int64_t trigger_price; int32_t trigger_direction; uint32_t triggered_height; int32_t stop_flags;
     Order() : id(0), market_id(0), side(OrderSide::Buy), price(0), amount(0), remaining(0),
-              status(OrderStatus::Open), block_height(0), latest(false), expiry(0) {}
+              status(OrderStatus::Open), block_height(0), latest(false), expiry(0),
+              trigger_price(0), trigger_direction(0), triggered_height(0), stop_flags(0) {}
 };
 struct Trade {   // append-only table 'trade' (for ticker/chart); keyed (taker_order_id, maker_order_id)
     int64_t market_id; int64_t taker_order_id; int64_t maker_order_id;
     int64_t price; int64_t amount; int64_t taker_fee; int64_t timestamp; uint32_t block_height;
+    // The side of the order that took (Buy: the buyer took). Node-local like the fill's place in its block, which
+    // AccountState::InsertTrade counts itself.
+    OrderSide taker_side;
+    // An account's fills (GET /api/v1/accounts/<a>/trades), node-local as well (transaction/trade_rows.h): the account of
+    // each order, the market's two tokens, the height each order fired at as a stop order (0 for a plain
+    // order), and the units of what each side received that its split policy forwarded at this fill. Empty / unset: the
+    // row is written without them (NULL).
+    std::vector<uint8_t> taker_address, maker_address;
+    std::optional<int64_t> base_token_id, quote_token_id;
+    std::optional<int64_t> taker_triggered_height, maker_triggered_height;
+    std::optional<int64_t> taker_forwarded, maker_forwarded;
     Trade() : market_id(0), taker_order_id(0), maker_order_id(0),
-              price(0), amount(0), taker_fee(0), timestamp(0), block_height(0) {}
+              price(0), amount(0), taker_fee(0), timestamp(0), block_height(0), taker_side(OrderSide::Buy) {}
 };
 
 // ===== On-chain apps (docs/APPS_DESIGN.md) =====
@@ -284,7 +320,8 @@ struct AppSettlement {
 
 // Node registration transaction body (matches Go model.NodeRegistrationTransactionBody)
 struct NodeRegistrationTransactionBody {
-    std::vector<uint8_t> node_public_key;   // 32 bytes - node's Ed25519 public key
+    std::vector<uint8_t> typed_node_key;    // the node's key as the body carries it: type(1) ‖ key, 33 or 1,313 bytes
+    std::vector<uint8_t> node_public_key;   // its key hash (32), worked out by the parser: what every other place names
     std::vector<uint8_t> account_address;   // Raw account address bytes
     int64_t locked_balance;                 // Funds to be locked to register the node
     std::vector<uint8_t> proof_of_ownership; // Raw POOWN bytes (for parsing)
@@ -304,12 +341,14 @@ struct CoinbaseTransactionBody {
 // Used to update node details (can only increase locked balance)
 // Matches Go model.UpdateNodeRegistrationTransactionBody
 struct UpdateNodeRegistrationTransactionBody {
-    std::vector<uint8_t> node_public_key;   // 32 bytes - node's Ed25519 public key
+    std::vector<uint8_t> node_public_key;   // the node's present key hash (32)
     int64_t locked_balance;                 // New locked balance (must be >= current)
     std::vector<uint8_t> proof_of_ownership; // Raw POOWN bytes (for parsing)
     std::optional<ProofOfOwnership> poown;  // Parsed proof of ownership (message + signature)
-    std::vector<uint8_t> new_node_public_key; // Rule node_key_rotation (20 F4): optional 32 bytes after the proof;
-                                            // the proof is then signed by THIS key and the node moves to it
+    std::vector<uint8_t> new_typed_node_key;  // Rule node_key_rotation (20 F4): optional, type(1) ‖ key of either type;
+                                              // the proof is then signed by THIS key and the node moves to it
+    std::vector<uint8_t> new_node_public_key; // its key hash (32), worked out by the parser; empty without a new key
+    bool raise_by_owner = false;              // Rule node_raise_by_owner: the body ends after the total; no proof, the lock must grow
 
     UpdateNodeRegistrationTransactionBody() : locked_balance(0) {}
 };
@@ -335,8 +374,8 @@ struct ClaimNodeRegistrationTransactionBody {
 
 // Equivocation report transaction body (type 60, rule equivocation_miss, 11 F6 (c) T2)
 // Two different signed header byte strings (GetBlockBytesForSignature, 204 bytes each) by one
-// producer key over one previous block hash, each with its 64-byte signature.
-// Wire: len1(u32 LE) | header1 | sig1(64) | len2(u32 LE) | header2 | sig2(64)
+// producer key over one previous block hash, each with its typed signature (65 or 2,421 bytes).
+// Wire: len1(u32 LE) | header1 | typed signature 1 | len2(u32 LE) | header2 | typed signature 2
 struct EquivocationReportTransactionBody {
     std::vector<uint8_t> header1, signature1, header2, signature2;
 };
@@ -345,7 +384,7 @@ struct EquivocationReportTransactionBody {
 // node's YES and NO on one spine block candidate. The spine signature signs the candidate's signed header bytes
 // (GetBlockBytesForSignature); the non-signing statement signs SHA3-256("ZBC-SPINE-REFUSE" || genesis hash ||
 // spine_height u32 LE || SHA3-256(header)).
-// Wire: spine_height(u32 LE) | node_public_key(32) | header_len(u32 LE) | header | spine_signature(64) | statement_signature(64)
+// Wire: spine_height(u32 LE) | node_public_key(32) | header_len(u32 LE) | header | typed spine_signature | typed statement_signature; node_public_key = the key hash
 struct SpineEquivocationReportTransactionBody {
     uint32_t spine_height = 0;
     std::vector<uint8_t> node_public_key, header, spine_signature, statement_signature;
@@ -363,9 +402,16 @@ struct ApprovalEscrowTransactionBody {
     // and compares 256 bits — an 8-byte id could be matched by a 2^64 search on a fake escrow.
     std::vector<uint8_t> transaction_hash;   // 32 bytes: SHA3-256 of the escrowed tx (signed bytes)
     int64_t transaction_id;     // Derived: first 8 bytes of transaction_hash as int64 LE (escrow key)
+    // Rule escrow_every_kind: an approval that applies an escrow on a Deferred kind states the size of what it applies
+    // (the 42-byte body: approval | hash | effect_bytes u32 | effect_actions u16), so its block counts it; `stated`
+    // says the body carries the two figures. A reject, an expire and the approval of a SendZBC or TransferToken escrow
+    // keep the 36-byte body.
+    bool stated;
+    uint32_t effect_bytes;
+    uint16_t effect_actions;
 
     ApprovalEscrowTransactionBody()
-        : approval(EscrowApproval::Approve), transaction_id(0) {}
+        : approval(EscrowApproval::Approve), transaction_id(0), stated(false), effect_bytes(0), effect_actions(0) {}
 };
 
 // Escrow request status enum (ZooBC extension)
@@ -429,17 +475,27 @@ struct EscrowRequestTransactionBody {
 
 // Receipt structure (matches Go model.Receipt from receipt.pb.go)
 struct Receipt {
-    std::vector<uint8_t> sender_public_key;     // 32 bytes
-    std::vector<uint8_t> recipient_public_key;  // 32 bytes
+    std::vector<uint8_t> sender_public_key;     // the sender's key hash, 32 bytes
+    std::vector<uint8_t> recipient_public_key;  // the recipient's key hash, 32 bytes
     uint32_t datum_type;                        // Changed to uint32_t to match Go
     std::vector<uint8_t> datum_hash;            // 32 bytes
     uint32_t reference_block_height;
     std::vector<uint8_t> reference_block_hash;  // 32 bytes
     std::vector<uint8_t> rmr;                   // Receipt merkle root (RMR)
-    std::vector<uint8_t> recipient_signature;   // 64 bytes
+    std::vector<uint8_t> recipient_signature;   // typed: 65 or 2,421 bytes
 
     Receipt() : datum_type(0), reference_block_height(0) {}
 };
+
+// What makes two receipts the same one: who was given what by whom. Never the signature: a signer can make many valid ones of
+// one receipt. (sender ‖ recipient ‖ datum type(4) ‖ datum hash; node_receipt is unique by the same four.)
+inline std::vector<uint8_t> ReceiptIdentity(const Receipt& r) {
+    std::vector<uint8_t> id(r.sender_public_key);
+    id.insert(id.end(), r.recipient_public_key.begin(), r.recipient_public_key.end());
+    for (int i = 0; i < 4; ++i) id.push_back(static_cast<uint8_t>(r.datum_type >> (8 * i)));
+    id.insert(id.end(), r.datum_hash.begin(), r.datum_hash.end());
+    return id;
+}
 
 // Published receipt (receipt included in block)
 // Matches Go model.PublishedReceipt from publishedReceipt.pb.go
@@ -758,7 +814,6 @@ struct FeeVoteCommitTransactionBody {
 // Reference: originals/zoobc-core-develop/common/transaction/feeVoteReveal.go
 struct FeeVoteRevealTransactionBody {
     FeeVoteInfo fee_vote_info;                 // The actual vote info
-    std::vector<uint8_t> voter_signature;      // Signature on the fee vote info bytes
 
     FeeVoteRevealTransactionBody() = default;
 };
@@ -778,7 +833,6 @@ struct FeeVoteCommitmentVote {
 // Reference: originals/zoobc-core-develop/common/query/feeVoteRevealVoteQuery.go
 struct FeeVoteRevealVote {
     FeeVoteInfo vote_info;                     // The revealed vote info
-    std::vector<uint8_t> voter_signature;      // Signature on the vote info
     std::vector<uint8_t> voter_address;        // Voter's account address
     uint32_t block_height;                     // Block height when revealed
 

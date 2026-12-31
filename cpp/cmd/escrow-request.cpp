@@ -8,6 +8,7 @@
 using namespace txc;
 
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
     ToolConfig config;
     config.name = "ZooBC Escrow Request Tool";
     config.description = "Create a recipient-initiated escrow request.";
@@ -33,13 +34,13 @@ int main(int argc, char* argv[]) {
 
     try {
         auto requester_kp = derive_zbc_keypair(params.values[0]);
-        if (!requester_kp.IsOk()) { emit_error(requester_kp.GetError().ToString()); return 1; }
+        if (!requester_kp.IsOk()) { return fail(emit_error, exit_code::USAGE, requester_kp.GetError().ToString()); }
 
         auto sender_result = parse_address(params.values[1]);
-        if (!sender_result.IsOk()) { emit_error("Invalid proposed sender: " + sender_result.GetError().ToString()); return 1; }
+        if (!sender_result.IsOk()) { return fail(emit_error, exit_code::USAGE, "Invalid proposed sender: " + sender_result.GetError().ToString()); }
 
-        auto approver_result = parse_address(params.values[3]);
-        if (!approver_result.IsOk()) { emit_error("Invalid approver: " + approver_result.GetError().ToString()); return 1; }
+        auto approver_result = parse_address(params.values[3], "", AccountUse::Approves);
+        if (!approver_result.IsOk()) { return fail(emit_error, exit_code::USAGE, "Invalid approver: " + approver_result.GetError().ToString()); }
 
         zoobc::model::EscrowRequestTransactionBody body;
         body.proposed_sender = sender_result.Value().address;
@@ -74,19 +75,17 @@ int main(int argc, char* argv[]) {
             {"approver", approver_result.Value().display}
         };
 
-        std::vector<uint8_t> empty_recipient;
+        // The recipient field names the proposed payer (docs/escrow-message-spec.md, "Submit EscrowRequest"), so the payer's
+        // wallet is told and its history lists the request; this tool left it empty.
         return run_transaction(
             params, config.tx_type,
             requester_kp.Value().public_key,
-            empty_recipient,
+            sender_result.Value().address,
             body_bytes,
             requester_kp.Value(),
             KeyType::ZBC,
             extra, emit_error,
             "SUCCESS: Escrow request transaction submitted!");
 
-    } catch (const std::exception& e) {
-        emit_error(e.what());
-        return 1;
-    }
+    } catch (const std::exception& e) { return fail(emit_error, exit_code::USAGE, e.what()); }
 }

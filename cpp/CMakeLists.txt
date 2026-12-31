@@ -1,18 +1,19 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.17)
 project(zoobc-tools LANGUAGES CXX)
 
 # ZooBC command-line tools, C++ reference implementation.
 #   libzbc      keys, addresses, hashing, transaction serialisation and signing, no node code
 #   cmd/        one program per transaction type, the key and address generators, and zbc-cli
 #
-# Dependencies: libsodium, OpenSSL (TLS for https gateways, hashing), secp256k1 (Bitcoin and
-# Ethereum style keys). Debian/Ubuntu: libsodium-dev libssl-dev libsecp256k1-dev.
+# Dependencies: libsodium, OpenSSL 3.5 or newer (TLS for https gateways, hashing, and ML-DSA-44, one
+# of the two kinds of node key), secp256k1 (Bitcoin and Ethereum style keys).
+# Ubuntu 26.04 or newer: libsodium-dev libssl-dev libsecp256k1-dev.
 # macOS (Homebrew): libsodium openssl@3 secp256k1, then -DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3).
 
 # `zbc-cli version` reports the tools release and the commit it was built from. In the node
 # repository these come from its VERSION file; a public checkout has neither, so they come from
 # here — keep the version in step with ts/package.json, py/pyproject.toml and rust/Cargo.toml.
-set(ZBC_TOOLS_VERSION "0.2.2")
+set(ZBC_TOOLS_VERSION "0.3.0")
 find_package(Git QUIET)
 if(GIT_FOUND)
     execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
@@ -48,6 +49,8 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 find_package(sodium REQUIRED)
 find_package(OpenSSL REQUIRED)
+find_package(Threads REQUIRED)
+include(MlDsaCheck)   # stops here when the OpenSSL found has no working ML-DSA-44
 find_library(SECP256K1_LIBRARY NAMES secp256k1
     PATHS /opt/homebrew/opt/secp256k1/lib /usr/local/opt/secp256k1/lib)
 find_path(SECP256K1_INCLUDE_DIR NAMES secp256k1.h
@@ -79,7 +82,7 @@ function(zbc_tool NAME SOURCE)
         "${CMAKE_CURRENT_SOURCE_DIR}/cmd"
         "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
     target_compile_definitions(${NAME} PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
-    target_link_libraries(${NAME} PRIVATE zbc OpenSSL::SSL OpenSSL::Crypto)
+    target_link_libraries(${NAME} PRIVATE zbc OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
     install(TARGETS ${NAME} RUNTIME DESTINATION bin)
     set(ZBC_TOOL_TARGETS ${ZBC_TOOL_TARGETS} ${NAME} PARENT_SCOPE)
 endfunction()
@@ -110,6 +113,8 @@ zbc_tool(zbc-app-claim            app-claim.cpp)
 zbc_tool(zbc-app-settle           app-settle.cpp)
 zbc_tool(zbc-storage-prepay       add-prepaid-storage.cpp)
 zbc_tool(zbc-dfs-create-file      dfs-create-file.cpp)
+zbc_tool(zbc-dfs-delete-file      dfs-delete-file.cpp)
+zbc_tool(zbc-fund-stored-file     fund-stored-file.cpp)
 zbc_tool(zbc-escrow-approve       approve-escrow.cpp)
 zbc_tool(zbc-escrow-request       escrow-request.cpp)
 zbc_tool(zbc-event-attest         attest-event.cpp)
@@ -117,7 +122,6 @@ zbc_tool(zbc-trigger-create       create-trigger.cpp)
 zbc_tool(zbc-trigger-cancel       cancel-trigger.cpp)
 zbc_tool(zbc-fund-longevity       fund-longevity.cpp)
 zbc_tool(zbc-split-policy         split-policy-set.cpp)
-zbc_tool(zbc-cancel-longevity     cancel-longevity.cpp)
 zbc_tool(zbc-close-longevity      close-longevity.cpp)
 zbc_tool(zbc-dataset-setup        setup-dataset.cpp)
 zbc_tool(zbc-dataset-remove       remove-dataset.cpp)

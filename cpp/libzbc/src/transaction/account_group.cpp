@@ -12,8 +12,11 @@
 #include "zoobc/common/constants.h"
 #include "zoobc/consensus/rule_activation.h"
 #include "zoobc/crypto/hash.h"
+#include "zoobc/crypto/quantum_account.h"
 #include "zoobc/crypto/signature.h"
+#include "zoobc/crypto/slip10.h"
 #include "zoobc/transaction/account_state.h"
+#include "zoobc/transaction/account_signature.h"
 #include "zoobc/transaction/eth_signature_canonical.h"
 #include "zoobc/transaction/multisignature_service.h"
 #include "zoobc/util/transaction_util.h"
@@ -215,15 +218,51 @@ Result<std::vector<uint8_t>> ControlConsentDigest(const std::vector<uint8_t>& cu
     return consentDigest("ZBC-GROUP-CONTROL", current_controller, new_controller, valid_until_height, link_seq);
 }
 
+namespace {
+std::string lowerHex(const std::vector<uint8_t>& v) {
+    static const char* d = "0123456789abcdef";
+    std::string s;
+    for (uint8_t c : v) { s += d[c >> 4]; s += d[c & 15]; }
+    return s;
+}
+// A ZooBC account as its owner reads it (ZBC_..., ZBQ_...); any other type as the hex of its typed bytes.
+std::string addressText(const std::vector<uint8_t>& address) {
+    const auto a = AccountState::CanonicalAccountKey(address);
+    if (a.size() == util::TransactionUtil::ACCOUNT_TYPE_SIZE + util::TransactionUtil::PUBLIC_KEY_SIZE &&
+        util::TransactionUtil::ReadInt32LE(a.data()) == util::TransactionUtil::ACCOUNT_TYPE_ZBC)
+        return crypto::ZoobcAddress::Encode(std::vector<uint8_t>(a.begin() + util::TransactionUtil::ACCOUNT_TYPE_SIZE, a.end()), "ZBC");
+    if (const std::string quantum = crypto::quantum_account::AddressText(a); !quantum.empty()) return quantum;   // ZBQ_ (rule quantum_accounts)
+    return "0x" + lowerHex(a);
+}
+}  // namespace
+
+std::string LinkConsentText(const std::vector<uint8_t>& controller, uint32_t valid_until_height,
+                            const std::vector<uint8_t>& digest) {
+    return "ZooBC account group: join\n"
+           "This address joins the account group controlled by " + addressText(controller) + ".\n"
+           "Everything this address owns moves to the group, and leaving the group takes nothing back.\n"
+           "Valid until block " + std::to_string(valid_until_height) + ".\n"
+           "Consent " + lowerHex(digest);
+}
+
+std::string ControlConsentText(const std::vector<uint8_t>& current_controller, uint32_t valid_until_height,
+                               const std::vector<uint8_t>& digest) {
+    return "ZooBC account group: take control\n"
+           "This address becomes the controller of the account group controlled by " + addressText(current_controller) + ".\n"
+           "Valid until block " + std::to_string(valid_until_height) + ".\n"
+           "Consent " + lowerHex(digest);
+}
+
 Result<void> VerifyConsent(const std::vector<uint8_t>& digest, const ConsentProof& proof,
-                           const std::vector<uint8_t>& signer, uint32_t at_height) {
+                           const std::vector<uint8_t>& signer, uint32_t at_height, const std::string& readable) {
     // Rule eth_signature_canonical_v: every consent signature by an Ethereum- or Tron-typed key is the 27/28 form.
     if (proof.kind == 0 || proof.kind == 2) {
         if (!CanonicalForeignRecoveryId(signer, proof.signature, at_height))
             return bad(std::string("the consent signature: ") + kEthRecoveryIdRefused);
     }
     if (proof.kind == 0) {
-        auto v = crypto::Signature::VerifySignature(digest, proof.signature, signer);
+        auto v = VerifyAccountSignature(digest, proof.signature, signer, at_height);
+        if (v.IsErr() && IsLocalFault(v.GetError().code)) return Error{v.GetError()};
         if (v.IsErr() || !v.Value())
             return bad("the consent signature does not verify for " + std::string("the consenting address"));
         return Result<void>();
@@ -247,6 +286,15 @@ Result<void> VerifyConsent(const std::vector<uint8_t>& digest, const ConsentProo
         const std::string& kPrefix = tron ? kTronPrefix : kEthPrefix;
         std::vector<uint8_t> payload(kPrefix.begin(), kPrefix.end());
         payload.insert(payload.end(), digest.begin(), digest.end());
+        // Rule group_consent_readable: a wallet shows a personal_sign message to its user, and 32 bytes of hash read
+        // like a "sign to log in" request; the consent is the readable message that says what moves, which ends with
+        // the digest in hex. Both wallets prefix it with the decimal length of the message.
+        if (consensus::RuleClock::Active("group_consent_readable", at_height)) {
+            if (readable.empty()) return bad("a personal_sign consent signs the readable consent message (rule group_consent_readable)");
+            const std::string prefix = std::string("\x19") + (tron ? "TRON" : "Ethereum") + " Signed Message:\n" + std::to_string(readable.size());
+            payload.assign(prefix.begin(), prefix.end());
+            payload.insert(payload.end(), readable.begin(), readable.end());
+        }
         auto v = crypto::Signature::VerifySignature(payload, proof.signature, signer);
         if (v.IsErr() || !v.Value()) return bad("the personal_sign consent does not verify for the consenting address");
         return Result<void>();
@@ -284,7 +332,8 @@ Result<void> VerifyConsent(const std::vector<uint8_t>& digest, const ConsentProo
         if (s.empty()) continue;
         if (!CanonicalForeignRecoveryId(a, s, at_height))
             return bad(std::string("multisig consent: a participant signature: ") + kEthRecoveryIdRefused);
-        auto v = crypto::Signature::VerifySignature(digest, s, a);
+        auto v = VerifyAccountSignature(digest, s, a, at_height);
+        if (v.IsErr() && IsLocalFault(v.GetError().code)) return Error{v.GetError()};   // never "not signed"
         if (v.IsOk() && v.Value()) valid++;
     }
     if (valid < proof.minimum_signatures)
@@ -293,8 +342,8 @@ Result<void> VerifyConsent(const std::vector<uint8_t>& digest, const ConsentProo
     return Result<void>();
 }
 
-bool IsNonSigningType(const std::vector<uint8_t>& address) {
-    return util::TransactionUtil::IsNonSigningAccountAddress(address);   // owner decision 8 (2026-10-30): one list
+bool IsNonSigningType(const std::vector<uint8_t>& address, uint32_t at_height) {
+    return util::TransactionUtil::IsNonSigningAccountAddress(address, at_height);   // owner decision 8 (2026-10-30): one list
 }
 
 bool IsGroupManagementType(TransactionType t) {

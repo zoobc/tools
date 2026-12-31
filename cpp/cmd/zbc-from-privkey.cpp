@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci
 
+#include <cctype>
 #include <iostream>
 #include <iomanip>
 #include <sstream>
@@ -10,13 +11,17 @@
 #include "zoobc/crypto/signature.h"
 #include "zoobc/crypto/slip10.h"
 #include "gen_common.h"
+#include "zoobc/common/no_core_dump.h"
+#include "zoobc/tools/typed_keys.h"
 
 // zbc-account-from-key — derive the ZBC account address from a 32-byte private key.
 // Shared I/O standard: JSON default, human in a terminal, -v/--json/--help.
 
 static std::vector<uint8_t> hex_to_bytes(const std::string& hex) {
+    // Hex digits two by two and nothing else; anything else is refused (empty), never read as another byte.
     std::vector<uint8_t> bytes;
     if (hex.size() % 2) return bytes;
+    for (unsigned char c : hex) if (!std::isxdigit(c)) return {};
     for (size_t i = 0; i + 1 < hex.size(); i += 2)
         bytes.push_back(static_cast<uint8_t>(strtol(hex.substr(i, 2).c_str(), nullptr, 16)));
     return bytes;
@@ -28,6 +33,8 @@ static std::string bytes_to_hex(const std::vector<uint8_t>& bytes) {
 }
 
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
+    zoobc::tools::note_typed_and_guard_stderr(argc, argv);
     auto mode = zbctool::parse_mode(argc, argv);
     if (mode.help) {
         std::cerr << "Usage: zbc-account-from-key <private_key_hex> [-v|--verbose] [--json]\n"
@@ -39,7 +46,8 @@ int main(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (zbctool::is_mode_flag(a)) continue;
-        if (!a.empty() && a[0] != '-') privkey_hex = a;
+        if (zbctool::is_option(a)) return zbctool::refuse_option(argv[0], a);
+        if (!a.empty()) privkey_hex = a;
     }
     if (privkey_hex.empty()) { std::cerr << "Error: private key required (run with --help)\n"; return zbctool::kExitUsage; }
 

@@ -156,5 +156,34 @@ bool Sr25519Verify(const std::vector<uint8_t>& public_key,
     return sodium_memcmp(Rp, R, 32) == 0;
 }
 
+std::vector<uint8_t> Sr25519Sign(const std::vector<uint8_t>& secret_scalar,
+                                 const std::vector<uint8_t>& public_key,
+                                 const std::vector<uint8_t>& context,
+                                 const std::vector<uint8_t>& message) {
+    if (secret_scalar.size() != 32 || public_key.size() != 32) return {};
+    uint8_t wide[64] = {0}, x[32];
+    std::memcpy(wide, secret_scalar.data(), 32);
+    crypto_core_ristretto255_scalar_reduce(x, wide);
+    Transcript t("SigningContext");
+    am(t, "", context.data(), context.size());
+    am(t, "sign-bytes", message.data(), message.size());
+    am(t, "proto-name", reinterpret_cast<const uint8_t*>("Schnorr-sig"), 11);
+    am(t, "sign:pk", public_key.data(), 32);
+    uint8_t r[32], R[32];
+    crypto_core_ristretto255_scalar_random(r);
+    if (crypto_scalarmult_ristretto255_base(R, r) != 0) return {};
+    am(t, "sign:R", R, 32);
+    uint8_t c64[64], c[32], kx[32], s[32];
+    t.challenge_bytes(reinterpret_cast<const uint8_t*>("sign:c"), 6, c64, 64);
+    crypto_core_ristretto255_scalar_reduce(c, c64);
+    crypto_core_ristretto255_scalar_mul(kx, c, x);
+    crypto_core_ristretto255_scalar_add(s, kx, r);
+    s[31] |= 0x80;   // the schnorrkel marker bit
+    std::vector<uint8_t> sig(R, R + 32);
+    sig.insert(sig.end(), s, s + 32);
+    sodium_memzero(wide, sizeof wide); sodium_memzero(x, sizeof x); sodium_memzero(r, sizeof r);
+    return sig;
+}
+
 }  // namespace crypto
 }  // namespace zoobc

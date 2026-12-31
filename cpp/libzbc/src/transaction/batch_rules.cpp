@@ -5,6 +5,8 @@
 
 #include <string>
 
+#include "zoobc/util/transaction_util.h"
+
 namespace zoobc {
 namespace transaction {
 namespace batch {
@@ -185,6 +187,14 @@ size_t ActionCount(const model::Transaction& tx) {
 }
 
 size_t CeilingCount(const model::Transaction& tx) {
+    // Rule escrow_every_kind: an approval that applies an escrowed transaction's effect states what that effect counts
+    // here (its 42-byte body), and counts it with its own one. Only valid from the rule's height (the validator refuses
+    // the 42-byte body below it), so no block below the rule that was valid counts anything new.
+    {
+        uint32_t stated_bytes = 0;
+        uint16_t stated_actions = 0;
+        if (util::TransactionUtil::StatedEffect(tx, stated_bytes, stated_actions)) return 1 + static_cast<size_t>(stated_actions);
+    }
     // Payments and token transfers count every action: each credit may be forwarded to ten accounts,
     // so an action costs about what a one-action transaction costs in a quarter of its bytes. A storage
     // proof costs a few microseconds, far under the per-byte ceiling: its batch counts one, and the

@@ -24,9 +24,24 @@
 //   - Server::set_connection_admission: a check on the listening thread for every accepted
 //     connection (false = closed at once, before it takes a worker or a queue slot) and a release
 //     when an admitted connection is closed: what a per-address connection cap needs.
+//   - Server::set_refusal_answer: a refused connection is written a fixed answer (503, Retry-After) by one thread of
+//     its own instead of a bare close; set_refusal_observer: a callback on that thread after each round of answers.
 //   - Server::set_listen_backlog: the listen() backlog (upstream: the CPPHTTPLIB_LISTEN_BACKLOG
 //     macro, 5, too small for a burst of connections: the kernel drops SYNs past it and the clients
 //     retry a second later).
+//   - Server::set_reserved_lane: the connections from addresses a callback names get a worker
+//     pool of their own; the others get keep-alive limits of their own. Upstream gives every connection
+//     a worker from one pool for as long as it stays open, so idle keep-alive connections from a few
+//     addresses held every worker.
+//   - Server::listen_internal: an accept() error ends the loop only when the listening socket
+//     itself is unusable; any other error waits 10 ms and accepts again.
+//   - RegexMatcher::match: a path longer than CPPHTTPLIB_REGEX_PATH_MAX_LENGTH matches no route that is a regular
+//     expression (upstream: any path up to the URI limit, at a depth of recursion that grows with its length).
+//   - SSL (the bridge's Ethereum reader, 2026-11-27; the node runs no SSLServer): SSLSocketStream keeps the
+//     total deadlines of set_request_deadlines as SocketStream does; SSLServer::set_tls_handshake_deadline
+//     bounds the whole TLS handshake (upstream: a per-read timeout, so a client sending its hello a byte
+//     at a time held a worker for as long as it liked); an SSLServer connection honours the reserved
+//     lane's keep-alive limits too.
 
 /*
  * Platform compatibility check
@@ -129,6 +144,14 @@
 
 #ifndef CPPHTTPLIB_REQUEST_URI_MAX_LENGTH
 #define CPPHTTPLIB_REQUEST_URI_MAX_LENGTH 8192
+#endif
+
+// ZOOBC PATCH (long path): the longest path a route with a regular expression is tried on; a longer one matches no such
+// route. std::regex recurses once per character it matches: 322 bytes of stack a character on arm64, 225 on x86-64, so
+// 8192 characters take 2.5 MB of a worker thread's stack, which has 8 MB, but 2 MB where the stack limit is "unlimited".
+// The longest parameter a route is asked with is an ML-DSA-44 node key in hex, 2626 characters.
+#ifndef CPPHTTPLIB_REGEX_PATH_MAX_LENGTH
+#define CPPHTTPLIB_REGEX_PATH_MAX_LENGTH 4096
 #endif
 
 #ifndef CPPHTTPLIB_HEADER_MAX_LENGTH
@@ -301,6 +324,7 @@ using socket_t = int;
 #include <cctype>
 #include <climits>
 #include <condition_variable>
+#include <deque>
 #include <cstring>
 #include <errno.h>
 #include <exception>
@@ -1189,8 +1213,28 @@ public:
   using ConnectionRelease = std::function<void(const std::string &remote_addr)>;
   Server &set_connection_admission(ConnectionAdmission admit,
                                    ConnectionRelease release);
+  // ZOOBC PATCH (refusal answer): a connection the admission refuses gets `answer` (a whole HTTP response, written as
+  // it is) instead of a bare close, from one thread of its own: it writes the answer and half-closes at once, then reads
+  // what the client sent until it closes or for at most a second (a close with unread input would reset the answer away)
+  // and closes. Never a worker; at most 64 refused connections are handed to it between two of its rounds (20 ms), the
+  // rest are closed at once. Empty = closed at once, as before.
+  Server &set_refusal_answer(std::string answer);
+  // ZOOBC PATCH (refusal answer): called on that same thread after each round in which it wrote answers, never on the
+  // listening thread (what it does, a log line, may wait: the listening thread must never wait for it).
+  Server &set_refusal_observer(std::function<void()> observer);
   // ZOOBC PATCH (F1): the listen() backlog; call before bind/listen.
   Server &set_listen_backlog(int backlog);
+  // ZOOBC PATCH (reserved lane): a reserved lane. reserved(remote_addr) runs on the listening thread for every
+  // admitted connection; true = the connection is served by a worker pool of its own (made by
+  // new_reserved_queue), which connections from other addresses never occupy, however many they are
+  // and however idle. Every other connection is served with keep-alive limits of its own: at most
+  // other_keep_alive_max_count requests, and other_keep_alive_timeout_sec idle seconds before the first
+  // request and between requests. Call before listen().
+  using ReservedLane = std::function<bool(const std::string &remote_addr)>;
+  Server &set_reserved_lane(ReservedLane reserved,
+                            std::function<TaskQueue *(void)> new_reserved_queue,
+                            size_t other_keep_alive_max_count,
+                            time_t other_keep_alive_timeout_sec);
 
   bool bind_to_port(const std::string &host, int port, int socket_flags = 0);
   int bind_to_any_port(const std::string &host, int socket_flags = 0);
@@ -1232,7 +1276,15 @@ protected:
   size_t write_min_bytes_per_sec_ = 0;
   ConnectionAdmission connection_admission_;
   ConnectionRelease connection_release_;
+  // ZOOBC PATCH (refusal answer)
+  std::string refusal_answer_;
+  std::function<void()> refusal_observer_;
   int listen_backlog_ = CPPHTTPLIB_LISTEN_BACKLOG;
+  // ZOOBC PATCH (reserved lane)
+  ReservedLane reserved_lane_;
+  std::function<TaskQueue *(void)> new_reserved_queue_;
+  size_t other_keep_alive_max_count_ = 0;
+  time_t other_keep_alive_timeout_sec_ = 0;
 
 private:
   using Handlers =
@@ -2010,6 +2062,13 @@ public:
 
   int ssl_last_error() const { return last_ssl_error_; }
 
+  // ZOOBC PATCH (SSL): the whole TLS handshake of an accepted connection must be done within `sec`
+  // seconds of its start, however the client spaces its bytes; 0 = no deadline (upstream behaviour).
+  SSLServer &set_tls_handshake_deadline(time_t sec) {
+    tls_handshake_deadline_sec_ = sec;
+    return *this;
+  }
+
 private:
   bool process_and_close_socket(socket_t sock) override;
 
@@ -2019,6 +2078,7 @@ private:
   std::mutex ctx_mutex_;
 
   int last_ssl_error_ = 0;
+  time_t tls_handshake_deadline_sec_ = 0; // ZOOBC PATCH (SSL)
 };
 
 class SSLClient final : public ClientImpl {
@@ -3469,6 +3529,14 @@ public:
   void get_local_ip_and_port(std::string &ip, int &port) const override;
   socket_t socket() const override;
   time_t duration() const override;
+  // ZOOBC PATCH (SSL): the same total deadlines as SocketStream
+  void set_read_deadline(std::chrono::steady_clock::time_point t) override {
+    read_deadline_ = t;
+  }
+  void set_write_deadline(std::chrono::steady_clock::time_point t) override {
+    write_deadline_ = t;
+  }
+  bool read_failed() const override { return read_failed_; }
 
 private:
   socket_t sock_;
@@ -3479,8 +3547,23 @@ private:
   time_t write_timeout_usec_;
   time_t max_timeout_msec_;
   const std::chrono::time_point<std::chrono::steady_clock> start_time_;
+  // ZOOBC PATCH (SSL): time_point{} = none
+  std::chrono::steady_clock::time_point read_deadline_{};
+  std::chrono::steady_clock::time_point write_deadline_{};
+  mutable bool read_failed_ = false;
 };
 #endif
+
+// ZOOBC PATCH (reserved lane): the keep-alive limits of the connection this worker thread serves, when its lane
+// has limits of its own (Server::set_reserved_lane); 0 = the server's.
+struct ConnectionKeepAlive {
+  size_t max_count = 0;
+  time_t timeout_sec = 0;
+};
+inline ConnectionKeepAlive &connection_keep_alive() {
+  static thread_local ConnectionKeepAlive limits;
+  return limits;
+}
 
 inline bool keep_alive(const std::atomic<socket_t> &svr_sock, socket_t sock,
                        time_t keep_alive_timeout_sec) {
@@ -7385,6 +7468,7 @@ inline bool PathParamsMatcher::match(Request &request) const {
 
 inline bool RegexMatcher::match(Request &request) const {
   request.path_params.clear();
+  if (request.path.size() > CPPHTTPLIB_REGEX_PATH_MAX_LENGTH) { return false; } // ZOOBC PATCH (long path)
   return std::regex_match(request.path, request.matches, regex_);
 }
 
@@ -7682,9 +7766,33 @@ inline Server &Server::set_connection_admission(ConnectionAdmission admit,
   return *this;
 }
 
+// ZOOBC PATCH (refusal answer)
+inline Server &Server::set_refusal_answer(std::string answer) {
+  refusal_answer_ = std::move(answer);
+  return *this;
+}
+
+// ZOOBC PATCH (refusal answer)
+inline Server &Server::set_refusal_observer(std::function<void()> observer) {
+  refusal_observer_ = std::move(observer);
+  return *this;
+}
+
 // ZOOBC PATCH (F1)
 inline Server &Server::set_listen_backlog(int backlog) {
   listen_backlog_ = backlog > 0 ? backlog : CPPHTTPLIB_LISTEN_BACKLOG;
+  return *this;
+}
+
+// ZOOBC PATCH (reserved lane)
+inline Server &Server::set_reserved_lane(ReservedLane reserved,
+                                         std::function<TaskQueue *(void)> new_reserved_queue,
+                                         size_t other_keep_alive_max_count,
+                                         time_t other_keep_alive_timeout_sec) {
+  reserved_lane_ = std::move(reserved);
+  new_reserved_queue_ = std::move(new_reserved_queue);
+  other_keep_alive_max_count_ = other_keep_alive_max_count;
+  other_keep_alive_timeout_sec_ = other_keep_alive_timeout_sec;
   return *this;
 }
 
@@ -8158,6 +8266,72 @@ inline bool Server::listen_internal() {
 
   {
     std::unique_ptr<TaskQueue> task_queue(new_task_queue());
+    // ZOOBC PATCH (reserved lane): the reserved lane's own workers, when one is set
+    std::unique_ptr<TaskQueue> reserved_queue(
+        reserved_lane_ && new_reserved_queue_ ? new_reserved_queue_() : nullptr);
+
+    // ZOOBC PATCH (refusal answer): the refused connections' one thread (set_refusal_answer). Each is written the answer
+    // and half-closed at once; the thread then reads what each client sent until it closes, or for at most a second, and
+    // closes it: all of them together, every 20 ms, so a silent client delays nobody's answer.
+    std::mutex refusal_mutex;
+    std::condition_variable refusal_cv;
+    std::deque<socket_t> refusals;
+    bool refusal_stop = false;
+    std::thread refusal_thread;
+    if (!refusal_answer_.empty()) {
+      refusal_thread = std::thread([&] {
+        std::vector<std::pair<socket_t, std::chrono::steady_clock::time_point>> draining;
+        for (;;) {
+          std::deque<socket_t> fresh;
+          {
+            std::unique_lock<std::mutex> lk(refusal_mutex);
+            if (draining.empty()) refusal_cv.wait(lk, [&] { return refusal_stop || !refusals.empty(); });
+            else refusal_cv.wait_for(lk, std::chrono::milliseconds(20), [&] { return refusal_stop || !refusals.empty(); });
+            if (refusal_stop) {
+              for (auto &d : draining) { detail::close_socket(d.first); }
+              return;
+            }
+            fresh.swap(refusals);
+          }
+          const auto now = std::chrono::steady_clock::now();
+          for (auto s : fresh) {
+            (void)::send(s, refusal_answer_.data(), refusal_answer_.size(), MSG_NOSIGNAL | MSG_DONTWAIT);
+            ::shutdown(s, SHUT_WR);
+            draining.emplace_back(s, now + std::chrono::seconds(1));
+          }
+          if (!fresh.empty() && refusal_observer_) { refusal_observer_(); }
+          char drain[1024];
+          for (size_t i = 0; i < draining.size();) {
+            bool done = std::chrono::steady_clock::now() >= draining[i].second;
+            while (!done) {
+              const auto n = ::recv(draining[i].first, drain, sizeof drain, MSG_DONTWAIT);
+              if (n > 0) continue;
+              if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) done = true;
+              break;
+            }
+            if (done) {
+              detail::close_socket(draining[i].first);
+              draining[i] = draining.back();
+              draining.pop_back();
+            } else {
+              ++i;
+            }
+          }
+        }
+      });
+    }
+    auto refuse = [&](socket_t s) {
+      if (refusal_thread.joinable()) {
+        std::lock_guard<std::mutex> lk(refusal_mutex);
+        if (refusals.size() < 64) {
+          refusals.push_back(s);
+          refusal_cv.notify_one();
+          return;
+        }
+      }
+      detail::shutdown_socket(s);
+      detail::close_socket(s);
+    };
 
     while (svr_sock_ != INVALID_SOCKET) {
 #ifndef _WIN32
@@ -8184,6 +8358,21 @@ inline bool Server::listen_internal() {
 #endif
 
       if (sock == INVALID_SOCKET) {
+#ifndef _WIN32
+        // ZOOBC PATCH (accept errors): only an error that says the listening socket itself is unusable ends the
+        // loop (stop() closes it, which is the normal way out). Out of descriptors (EMFILE, ENFILE),
+        // buffers or memory, or a network error Linux reports through accept() (ECONNABORTED, EPROTO,
+        // ENETDOWN, ...) passes: the loop waits 10 ms and accepts again. Upstream ended the server on all
+        // of those but EMFILE, and retried EMFILE after one microsecond, spinning a core.
+        const int accept_errno = errno;
+        if (svr_sock_ == INVALID_SOCKET) { break; }
+        if (accept_errno == EINTR || accept_errno == EAGAIN || accept_errno == EWOULDBLOCK) { continue; }
+        if (accept_errno != EBADF && accept_errno != EINVAL && accept_errno != ENOTSOCK &&
+            accept_errno != EFAULT) {
+          std::this_thread::sleep_for(std::chrono::milliseconds{10});
+          continue;
+        }
+#else
         if (errno == EMFILE) {
           // The per-process limit of open file descriptors has been reached.
           // Try to accept new connections after a short sleep.
@@ -8192,6 +8381,7 @@ inline bool Server::listen_internal() {
         } else if (errno == EINTR || errno == EAGAIN) {
           continue;
         }
+#endif
         if (svr_sock_ != INVALID_SOCKET) {
           detail::close_socket(svr_sock_);
           ret = false;
@@ -8210,8 +8400,7 @@ inline bool Server::listen_internal() {
         int conn_port = 0;
         detail::get_remote_ip_and_port(sock, conn_addr, conn_port);
         if (!connection_admission_(conn_addr)) {
-          detail::shutdown_socket(sock);
-          detail::close_socket(sock);
+          refuse(sock);
           continue;
         }
       }
@@ -8221,8 +8410,30 @@ inline bool Server::listen_internal() {
       detail::set_socket_opt_time(sock, SOL_SOCKET, SO_SNDTIMEO,
                                   write_timeout_sec_, write_timeout_usec_);
 
-      if (!task_queue->enqueue([this, sock, admission, conn_addr]() {
+      // ZOOBC PATCH (reserved lane): the reserved lane serves the addresses it names on its own workers; every
+      // other connection runs with the other lane's keep-alive limits.
+      bool reserved = false;
+      if (reserved_queue) {
+        if (conn_addr.empty()) {
+          int conn_port = 0;
+          detail::get_remote_ip_and_port(sock, conn_addr, conn_port);
+        }
+        reserved = reserved_lane_(conn_addr);
+      }
+      TaskQueue *lane = reserved ? reserved_queue.get() : task_queue.get();
+      const bool own_limits = reserved_queue != nullptr && !reserved;
+      const size_t lane_count = other_keep_alive_max_count_;
+      const time_t lane_timeout = other_keep_alive_timeout_sec_;
+
+      if (!lane->enqueue([this, sock, admission, conn_addr, own_limits,
+                          lane_count, lane_timeout]() {
+            auto &limits = detail::connection_keep_alive();
+            if (own_limits) {
+              limits.max_count = lane_count;
+              limits.timeout_sec = lane_timeout;
+            }
             process_and_close_socket(sock);
+            limits = detail::ConnectionKeepAlive{};
             if (admission) { connection_release_(conn_addr); }
           })) {
         output_error_log(Error::ResourceExhaustion, nullptr);
@@ -8233,6 +8444,17 @@ inline bool Server::listen_internal() {
     }
 
     task_queue->shutdown();
+    if (reserved_queue) { reserved_queue->shutdown(); }
+    if (refusal_thread.joinable()) {
+      {
+        std::lock_guard<std::mutex> lk(refusal_mutex);
+        refusal_stop = true;
+        for (auto s : refusals) { detail::close_socket(s); }
+        refusals.clear();
+      }
+      refusal_cv.notify_all();
+      refusal_thread.join();
+    }
   }
 
   is_decommissioned = !ret;
@@ -8740,8 +8962,12 @@ inline bool Server::process_and_close_socket(socket_t sock) {
   int local_port = 0;
   detail::get_local_ip_and_port(sock, local_addr, local_port);
 
+  // ZOOBC PATCH (reserved lane): a lane with keep-alive limits of its own
+  const auto &lane = detail::connection_keep_alive();
+  const size_t ka_count = lane.max_count ? lane.max_count : keep_alive_max_count_;
+  const time_t ka_timeout = lane.max_count ? lane.timeout_sec : keep_alive_timeout_sec_;
   auto ret = detail::process_server_socket(
-      svr_sock_, sock, keep_alive_max_count_, keep_alive_timeout_sec_,
+      svr_sock_, sock, ka_count, ka_timeout,
       read_timeout_sec_, read_timeout_usec_, write_timeout_sec_,
       write_timeout_usec_,
       [&](Stream &strm, bool close_connection, bool &connection_closed) {
@@ -10824,24 +11050,43 @@ inline bool SSLSocketStream::is_readable() const {
 }
 
 inline bool SSLSocketStream::wait_readable() const {
+  // ZOOBC PATCH (SSL): the read deadline bounds every wait.
+  time_t rsec = read_timeout_sec_;
+  time_t rusec = read_timeout_usec_;
+  if (!clamp_to_deadline(read_deadline_, rsec, rusec)) {
+    read_failed_ = true;
+    return false;
+  }
   if (max_timeout_msec_ <= 0) {
-    return select_read(sock_, read_timeout_sec_, read_timeout_usec_) > 0;
+    if (select_read(sock_, rsec, rusec) > 0) { return true; }
+    read_failed_ = true;
+    return false;
   }
 
   time_t read_timeout_sec;
   time_t read_timeout_usec;
-  calc_actual_timeout(max_timeout_msec_, duration(), read_timeout_sec_,
-                      read_timeout_usec_, read_timeout_sec, read_timeout_usec);
+  calc_actual_timeout(max_timeout_msec_, duration(), rsec,
+                      rusec, read_timeout_sec, read_timeout_usec);
 
   return select_read(sock_, read_timeout_sec, read_timeout_usec) > 0;
 }
 
 inline bool SSLSocketStream::wait_writable() const {
-  return select_write(sock_, write_timeout_sec_, write_timeout_usec_) > 0 &&
+  // ZOOBC PATCH (SSL): the write deadline bounds every wait.
+  time_t wsec = write_timeout_sec_;
+  time_t wusec = write_timeout_usec_;
+  if (!clamp_to_deadline(write_deadline_, wsec, wusec)) { return false; }
+  return select_write(sock_, wsec, wusec) > 0 &&
          is_socket_alive(sock_) && !is_ssl_peer_could_be_closed(ssl_, sock_);
 }
 
 inline ssize_t SSLSocketStream::read(char *ptr, size_t size) {
+  // ZOOBC PATCH (SSL): past the read deadline nothing more is read, buffered or not.
+  if (read_deadline_ != std::chrono::steady_clock::time_point{} &&
+      std::chrono::steady_clock::now() >= read_deadline_) {
+    read_failed_ = true;
+    return -1;
+  }
   if (SSL_pending(ssl_) > 0) {
     return SSL_read(ssl_, ptr, static_cast<int>(size));
   } else if (wait_readable()) {
@@ -11043,12 +11288,34 @@ inline void SSLServer::update_certs(X509 *cert, EVP_PKEY *private_key,
 }
 
 inline bool SSLServer::process_and_close_socket(socket_t sock) {
+  // ZOOBC PATCH (SSL): the handshake within its deadline, when one is set.
+  const auto handshake_until =
+      tls_handshake_deadline_sec_ > 0
+          ? std::chrono::steady_clock::now() +
+                std::chrono::seconds(tls_handshake_deadline_sec_)
+          : std::chrono::steady_clock::time_point{};
   auto ssl = detail::ssl_new(
       sock, ctx_, ctx_mutex_,
       [&](SSL *ssl2) {
-        return detail::ssl_connect_or_accept_nonblocking(
-            sock, ssl2, SSL_accept, read_timeout_sec_, read_timeout_usec_,
-            &last_ssl_error_);
+        if (handshake_until == std::chrono::steady_clock::time_point{}) {
+          return detail::ssl_connect_or_accept_nonblocking(
+              sock, ssl2, SSL_accept, read_timeout_sec_, read_timeout_usec_,
+              &last_ssl_error_);
+        }
+        int res = 0;
+        while ((res = SSL_accept(ssl2)) != 1) {
+          const int err = SSL_get_error(ssl2, res);
+          time_t sec = read_timeout_sec_, usec = read_timeout_usec_;
+          if (detail::clamp_to_deadline(handshake_until, sec, usec)) {
+            if (err == SSL_ERROR_WANT_READ &&
+                detail::select_read(sock, sec, usec) > 0) { continue; }
+            if (err == SSL_ERROR_WANT_WRITE &&
+                detail::select_write(sock, sec, usec) > 0) { continue; }
+          }
+          last_ssl_error_ = err;
+          return false;
+        }
+        return true;
       },
       [](SSL * /*ssl2*/) { return true; });
 
@@ -11062,8 +11329,12 @@ inline bool SSLServer::process_and_close_socket(socket_t sock) {
     int local_port = 0;
     detail::get_local_ip_and_port(sock, local_addr, local_port);
 
+    // ZOOBC PATCH (SSL): a lane with keep-alive limits of its own, as Server::process_and_close_socket
+    const auto &lane = detail::connection_keep_alive();
+    const size_t ka_count = lane.max_count ? lane.max_count : keep_alive_max_count_;
+    const time_t ka_timeout = lane.max_count ? lane.timeout_sec : keep_alive_timeout_sec_;
     ret = detail::process_server_socket_ssl(
-        svr_sock_, ssl, sock, keep_alive_max_count_, keep_alive_timeout_sec_,
+        svr_sock_, ssl, sock, ka_count, ka_timeout,
         read_timeout_sec_, read_timeout_usec_, write_timeout_sec_,
         write_timeout_usec_,
         [&](Stream &strm, bool close_connection, bool &connection_closed) {

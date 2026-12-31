@@ -4,6 +4,7 @@
 #include "zoobc/crypto/bitcoin_signature.h"
 #include "zoobc/crypto/hash.h"
 #include "zoobc/crypto/bitcoin_transaction.h"
+#include "zoobc/crypto/secp256k1_context.h"
 #include <secp256k1.h>
 #include <secp256k1_schnorrsig.h>
 #include <secp256k1_extrakeys.h>
@@ -242,7 +243,7 @@ BitcoinSignature& BitcoinSignature::operator=(BitcoinSignature&& other) noexcept
 }
 
 void BitcoinSignature::InitContext() {
-    ctx_ = secp256k1_context_create(SECP256K1_CONTEXT_SIGN | SECP256K1_CONTEXT_VERIFY);
+    ctx_ = NewSecp256k1Context(SECP256K1_CONTEXT_SIGN | SECP256K1_CONTEXT_VERIFY);
     if (!ctx_) {
         throw std::runtime_error("Failed to create secp256k1 context");
     }
@@ -431,6 +432,10 @@ Result<bool> BitcoinSignature::Verify(
     if (signature.size() != KeySize::SECP256K1_SIGNATURE) {
         return Error{ErrorCode::InvalidArgument, "Invalid signature size"};
     }
+    // An empty vector hands the library a null pointer, which its argument check answers with abort().
+    if (public_key.empty()) {
+        return Error{ErrorCode::InvalidArgument, "Invalid public key"};
+    }
 
     // Parse public key
     secp256k1_pubkey pubkey;
@@ -466,6 +471,14 @@ Result<bool> BitcoinSignature::VerifyDER(
     const std::vector<uint8_t>& public_key,
     const std::vector<uint8_t>& payload,
     const std::vector<uint8_t>& signature) {
+
+    // An empty vector hands the library a null pointer, which its argument check answers with abort().
+    if (public_key.empty()) {
+        return Error{ErrorCode::InvalidArgument, "Invalid public key"};
+    }
+    if (signature.empty()) {
+        return Error{ErrorCode::InvalidArgument, "Invalid DER signature format"};
+    }
 
     // Parse public key
     secp256k1_pubkey pubkey;

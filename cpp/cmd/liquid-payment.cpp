@@ -6,11 +6,13 @@
 using namespace txc;
 
 int main(int argc, char* argv[]) {
+    zoobc::ForbidCoreDumps();
     ToolConfig config;
     config.name = "ZooBC Liquid Payment Tool";
     config.description = "Create a time-vested liquid payment to a recipient.";
     config.tx_type = static_cast<uint32_t>(zoobc::TransactionType::LiquidPayment);
     config.has_recipient = true;
+    config.takes_token = true;   // --token N streams that coin
     config.params = {
         {"Sender private key", "sender_privkey",    "Sender's private key (64 hex chars)",     "", true, nullptr},
         {"Recipient address",  "recipient",         "Recipient address",                        "", true, nullptr},
@@ -28,16 +30,16 @@ int main(int argc, char* argv[]) {
 
     try {
         auto sender_kp = derive_zbc_keypair(params.values[0]);
-        if (!sender_kp.IsOk()) { emit_error(sender_kp.GetError().ToString()); return 1; }
+        if (!sender_kp.IsOk()) { return fail(emit_error, exit_code::USAGE, sender_kp.GetError().ToString()); }
 
         auto recip_result = parse_address(params.values[1]);
-        if (!recip_result.IsOk()) { emit_error("Invalid recipient: " + recip_result.GetError().ToString()); return 1; }
+        if (!recip_result.IsOk()) { return fail(emit_error, exit_code::USAGE, "Invalid recipient: " + recip_result.GetError().ToString()); }
 
         int64_t amount = whole_param(params.values, 2);
-        if (amount <= 0) { emit_error("Amount must be positive"); return 1; }
+        if (amount <= 0) { return fail(emit_error, exit_code::USAGE, "Amount must be positive"); }
 
-        uint64_t complete_minutes = std::stoull(params.values[3]);
-        if (complete_minutes == 0) { emit_error("Complete minutes must be positive"); return 1; }
+        uint64_t complete_minutes = parse_whole_u64(params.values[3], "complete_minutes");
+        if (complete_minutes == 0) { return fail(emit_error, exit_code::USAGE, "Complete minutes must be positive"); }
 
         auto body_bytes = TransactionUtil::GetLiquidPaymentBodyBytes(amount, complete_minutes, params.token_id);
 
@@ -61,8 +63,5 @@ int main(int argc, char* argv[]) {
             extra, emit_error,
             "SUCCESS: Liquid payment transaction submitted!");
 
-    } catch (const std::exception& e) {
-        emit_error(e.what());
-        return 1;
-    }
+    } catch (const std::exception& e) { return fail(emit_error, exit_code::USAGE, e.what()); }
 }

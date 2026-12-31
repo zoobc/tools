@@ -90,16 +90,37 @@ Result<std::vector<uint8_t>> ControlConsentDigest(const std::vector<uint8_t>& cu
                                                   const std::vector<uint8_t>& new_controller,
                                                   uint32_t valid_until_height, uint32_t link_seq);
 
+// The readable message a kind-2 (personal_sign) consent signs from rule group_consent_readable, so that a wallet
+// that shows the message shows what is consented to. UTF-8, lines separated by "\n", no trailing newline:
+//   ZooBC account group: join
+//   This address joins the account group controlled by <controller>.
+//   Everything this address owns moves to the group, and leaving the group takes nothing back.
+//   Valid until block <valid_until_height>.
+//   Consent <64 lowercase hex: the LinkConsentDigest>
+// and for a control transfer:
+//   ZooBC account group: take control
+//   This address becomes the controller of the account group controlled by <current controller>.
+//   Valid until block <valid_until_height>.
+//   Consent <64 lowercase hex: the ControlConsentDigest>
+// <controller> is the ZBC_ form of a ZooBC (type 0) account, else "0x" and the lowercase hex of the typed address.
+std::string LinkConsentText(const std::vector<uint8_t>& controller, uint32_t valid_until_height,
+                            const std::vector<uint8_t>& digest);
+std::string ControlConsentText(const std::vector<uint8_t>& current_controller, uint32_t valid_until_height,
+                               const std::vector<uint8_t>& digest);
+
 // Verify `proof` as `signer`'s consent to `digest`. Kind 1 recomputes the multisig address from the
 // listed participants, threshold and nonce and requires it to be `signer`, then counts distinct
 // participants whose signature verifies. From rule eth_signature_canonical_v at `at_height` every
 // signature in the proof by an Ethereum- or Tron-typed key is the 27/28 form, or the proof is refused.
+// `readable` is the consent's readable message (LinkConsentText / ControlConsentText): from rule
+// group_consent_readable a kind-2 proof is a personal_sign of it, never of the bare digest.
 Result<void> VerifyConsent(const std::vector<uint8_t>& digest, const ConsentProof& proof,
-                           const std::vector<uint8_t>& signer, uint32_t at_height);
+                           const std::vector<uint8_t>& signer, uint32_t at_height,
+                           const std::string& readable = std::string());
 
 // Address types that can never sign, so can never consent: Empty (2), Estonia eID (3, no verifier),
 // P2WSH (8, a script hash) and the ZBS_ dataset address (10).
-bool IsNonSigningType(const std::vector<uint8_t>& address);
+bool IsNonSigningType(const std::vector<uint8_t>& address, uint32_t at_height);
 
 // The four group-management types. A member's transaction of any OTHER type acts as the group.
 bool IsGroupManagementType(TransactionType t);
