@@ -982,11 +982,11 @@ test('a key is asked at a terminal without echo, or not at all', function () use
             if (!$typed && str_ends_with($err, ': ')) { fwrite($pipes[0], $type); $typed = true; }   // the prompt is there: type the key
         }
         usleep(100000); $echo .= (string) @fread($pipes[0], 65536);
-        $ended = !proc_get_status($proc)['running'];
+        $status = proc_get_status($proc); $ended = !$status['running'];   // before PHP 8.3 the exit code is told once: it is this one
         if (!$ended) { proc_terminate($proc, 9); }
         foreach ($pipes as $p) { fclose($p); }
-        $rc = proc_close($proc);
-        return [$ended ? $rc : -1, answer($out), $err, $echo, $typed];
+        proc_close($proc);
+        return [$ended ? $status['exitcode'] : -1, answer($out), $err, $echo, $typed];
     };
     $probe = $terminal('', "$SEED2\n");
     if ($probe === null) {
