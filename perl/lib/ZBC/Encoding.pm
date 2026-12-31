@@ -7,16 +7,17 @@ use Exporter 'import';
 use Digest::SHA qw(sha256);
 use Math::BigInt try => 'GMP,FastCalc';
 use ZBC::Blake2b;
+use ZBC::SHA3 ();
 
 our @EXPORT_OK = qw(is_hex from_hex to_hex base32_encode base32_decode base58_encode base58_decode base58check_decode
-                    segwit_decode bech32_decode_plain ss58_decode BITCOIN_ALPHABET RIPPLE_ALPHABET);
+                    segwit_decode bech32_decode_plain bech32_encode_plain keccak256 ss58_decode BITCOIN_ALPHABET RIPPLE_ALPHABET);
 our %EXPORT_TAGS = (all => \@EXPORT_OK);
 
 use constant BITCOIN_ALPHABET => '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 use constant RIPPLE_ALPHABET  => 'rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz';
 
 # True for an even-length hex string (of `length` characters when given).
-sub is_hex { my ($s, $len) = @_; return 0 unless defined $s && $s =~ /^[0-9a-fA-F]*$/ && length($s) % 2 == 0; return defined $len ? length($s) == $len : 1; }
+sub is_hex { my ($s, $len) = @_; return 0 unless defined $s && $s =~ /\A[0-9a-fA-F]*\z/ && length($s) % 2 == 0; return defined $len ? length($s) == $len : 1; }
 sub from_hex { my ($s) = @_; return pack 'H*', $s; }
 sub to_hex   { my ($b) = @_; return unpack 'H*', $b; }
 
@@ -144,6 +145,16 @@ sub bech32_decode_plain {
     my $b = convert_bits($data, 5, 8, 0);
     return defined $b ? ($hrp, pack('C*', @$b)) : ();
 }
+
+# Plain bech32 of an 8-bit payload (a Cardano enterprise address).
+sub bech32_encode_plain {
+    my ($hrp, $data) = @_;
+    my $d = convert_bits([unpack 'C*', $data], 8, 5, 1) // [];
+    my $pm = _polymod(_hrp_expand($hrp), @$d, (0) x 6) ^ 1;
+    return $hrp . '1' . join('', map { substr $CHARSET, $_, 1 } @$d) . join('', map { substr $CHARSET, ($pm >> 5 * (5 - $_)) & 31, 1 } 0 .. 5);
+}
+
+sub keccak256 { return ZBC::SHA3::keccak256(@_); }
 
 # (prefix, 32-byte account id) of an SS58 address, or an empty list. Checksum = BLAKE2b-512('SS58PRE' || prefix || id)[0..1].
 sub ss58_decode {

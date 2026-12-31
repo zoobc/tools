@@ -4,6 +4,7 @@ lib/ZBC/Address.pm
 lib/ZBC/Bip39Words.pm
 lib/ZBC/Blake2b.pm
 lib/ZBC/Body.pm
+lib/ZBC/Builders.pm
 lib/ZBC/CLI.pm
 lib/ZBC/Client.pm
 lib/ZBC/Commands.pm
@@ -13,8 +14,11 @@ lib/ZBC/Encoding.pm
 lib/ZBC/Encryption.pm
 lib/ZBC/Error.pm
 lib/ZBC/ExitCode.pm
+lib/ZBC/Helpers.pm
+lib/ZBC/JSON.pm
 lib/ZBC/Keys.pm
 lib/ZBC/Message.pm
+lib/ZBC/NodeKeys.pm
 lib/ZBC/SHA3.pm
 lib/ZBC/Transaction.pm
 Makefile.PL

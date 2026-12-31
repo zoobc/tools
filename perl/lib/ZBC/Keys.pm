@@ -22,6 +22,10 @@ sub address       { ZBC::Address::encode_zbc_address($_[0]->{public_key}, 'ZBC')
 sub node_address  { ZBC::Address::encode_zbc_address($_[0]->{public_key}, 'ZNK') }
 # 36-byte typed account address: 00000000 || public key.
 sub account_bytes { ZBC::Address::typed_address(ZBC::Address::ZOOBC, $_[0]->{public_key}) }
+# The transaction signature over a signing digest. A node's typed key (ZBC::NodeKeys) signs its own way.
+sub sign_digest   { ZBC::Ed25519::sign($_[1], $_[0]->{seed}) }
+# The ZBC::NodeKey of a node's typed key pair; undef for an ordinary one.
+sub node_key      { undef }
 # Wallet accounts also know their index and derivation path.
 sub index { $_[0]->{index} }
 sub path  { $_[0]->{path} }

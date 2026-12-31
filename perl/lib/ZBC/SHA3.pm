@@ -29,10 +29,15 @@ sub _keccak_f {
 }
 
 # SHA3-256 of the concatenation of the arguments (byte strings).
-sub sha3_256 {
-    my $msg = join '', @_;
+sub sha3_256 { return _sponge("\x06", join '', @_); }
+
+# Keccak-256 as Ethereum uses it (padding byte 0x01, not SHA3's 0x06): the EIP-55 checksum of an address in mixed case.
+sub keccak256 { return _sponge("\x01", join '', @_); }
+
+sub _sponge {
+    my ($pad, $msg) = @_;
     my $rate = 136;
-    my $padded = $msg . "\x06";
+    my $padded = $msg . $pad;
     $padded .= "\0" x ($rate - length($padded) % $rate) if length($padded) % $rate;
     substr($padded, -1) = chr(ord(substr($padded, -1)) | 0x80);
     my @s = (0) x 25;

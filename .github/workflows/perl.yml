@@ -4,9 +4,9 @@ name: perl
 
 on:
   push:
-    paths: ["perl/**", "spec/**", ".github/workflows/perl.yml"]
+    paths: ["perl/**", "spec/**", "scripts/**", ".github/workflows/perl.yml"]
   pull_request:
-    paths: ["perl/**", "spec/**", ".github/workflows/perl.yml"]
+    paths: ["perl/**", "spec/**", "scripts/**", ".github/workflows/perl.yml"]
 
 jobs:
   test:
@@ -25,3 +25,7 @@ jobs:
         run: cd perl && prove -l t
       - name: The distribution builds, installs and zbc-cli runs
         run: cd perl && perl Makefile.PL && make && make install && zbc-cli list | head -1 && git status --porcelain --ignored=no
+      - name: Typed node keys against a stand-in node
+        run: python3 scripts/check-node-key-cli.py perl perl/bin/zbc-cli
+      - name: Every command against a stand-in node
+        run: python3 scripts/check-commands-cli.py perl perl/bin/zbc-cli

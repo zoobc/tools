@@ -27,6 +27,7 @@ sub _recover_x {
     my $x = $u->copy->bmul($v->copy->bmodinv($P))->bmod($P)->bmodpow($E8, $P);
     $x = $x->bmul($I)->bmod($P) if $v->copy->bmul($x)->bmul($x)->bsub($u)->bmod($P)->is_zero == 0;
     return undef if $v->copy->bmul($x)->bmul($x)->bsub($u)->bmod($P)->is_zero == 0;
+    return undef if $x->is_zero && $sign == 1;   # before the negation, which would make it P: x = 0 has no negative (y = 1 and y = p - 1)
     $x = $P->copy->bsub($x) if ($x->is_odd ? 1 : 0) != $sign;
     return $x;
 }
@@ -124,10 +125,31 @@ sub sign {
     return $R . _to_le($s, 32);
 }
 
-# True when the signature verifies; never dies.
+# The points of small order as they may stand in a key or a signature (signing.md 1a): ten encodings, because the comparison
+# leaves the sign bit, the top bit of the last byte, out. A public key or an R among them is refused, as libsodium and so the
+# node do: with such a key one signature holds for every message.
+our @SMALL_ORDER = map { pack 'H*', $_ } qw(
+    0100000000000000000000000000000000000000000000000000000000000000
+    0100000000000000000000000000000000000000000000000000000000000080
+    ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f
+    ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+    0000000000000000000000000000000000000000000000000000000000000000
+    0000000000000000000000000000000000000000000000000000000000000080
+    26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05
+    26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85
+    c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a
+    c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa);
+sub _masked { my ($p) = @_; return substr($p, 0, 31) . chr(ord(substr $p, 31, 1) & 0x7f); }
+my %SMALL_ORDER_MASKED = map { _masked($_) => 1 } @SMALL_ORDER;
+
+# Whether these 32 bytes are a point of small order, compared with the sign bit (the top bit of the last byte) left out.
+sub has_small_order { my ($point) = @_; return defined $point && length($point) == 32 && $SMALL_ORDER_MASKED{ _masked($point) } ? 1 : 0; }
+
+# True when the signature verifies; never dies. Refuses what libsodium refuses.
 sub verify {
     my ($message, $signature, $pub) = @_;
-    return 0 unless length($signature) == 64 && length($pub) == 32;
+    return 0 unless defined $signature && defined $pub && length($signature) == 64 && length($pub) == 32;
+    return 0 if has_small_order($pub) || has_small_order(substr $signature, 0, 32);
     my $A = _decode($pub) or return 0;
     my $R = _decode(substr($signature, 0, 32)) or return 0;
     my $s = _from_le(substr($signature, 32));
