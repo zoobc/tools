@@ -4,11 +4,14 @@
 package zbc
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -19,9 +22,33 @@ func loadVectors(t *testing.T, name string, into any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(raw, into); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber() // a number of a node's answer stays as it is written
+	if err := dec.Decode(into); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// loadStrict reads the list `key` of a vector file; a field of a vector that the test does not know is an error, so that
+// no part of a vector is left out without a word.
+func loadStrict[T any](t *testing.T, name, key string) []T {
+	t.Helper()
+	var top map[string]json.RawMessage
+	loadVectors(t, name, &top)
+	var raw []json.RawMessage
+	if err := json.Unmarshal(top[key], &raw); err != nil || len(raw) == 0 {
+		t.Fatalf("%s: no list %s: %v", name, key, err)
+	}
+	out := make([]T, len(raw))
+	for i, one := range raw {
+		dec := json.NewDecoder(bytes.NewReader(one))
+		dec.UseNumber()
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&out[i]); err != nil {
+			t.Fatalf("%s, %s %d: %v", name, key, i, err)
+		}
+	}
+	return out
 }
 
 func unhex(t *testing.T, s string) []byte {
@@ -88,6 +115,9 @@ func TestAddresses(t *testing.T) {
 			want, _ := v["address_bytes"].(string)
 			typ, _ := v["account_type"].(float64)
 			label, _ := v["type_label"].(string)
+			if label == "" {
+				t.Fatalf("%q: the vector names no type label", input)
+			}
 			if err != nil || p.Type != int(typ) || hex.EncodeToString(p.Bytes()) != want || p.TypeName() != label {
 				t.Errorf("%q (%s): got type %d %s %q err %v", input, chain, p.Type, hex.EncodeToString(p.Bytes()), p.TypeName(), err)
 			}
@@ -166,12 +196,13 @@ func TestMessages(t *testing.T) {
 }
 
 type txVector struct {
-	Name, Command, Key, Genesis string
-	Type                        uint32
-	Params                      map[string]string
-	Fee, Timestamp              int64
-	Message                     *string
-	Escrow                      *struct {
+	Name, Command, Key, Genesis, Chain string
+	Type                               uint32
+	Params                             map[string]string
+	Options                            map[string]any
+	Fee, Timestamp                     int64
+	Message                            *string
+	Escrow                             *struct {
 		Approver            string
 		Commission, Timeout int64
 		Instruction         string
@@ -189,21 +220,66 @@ type txVector struct {
 		Signature        string          `json:"signature"`
 		TransactionBytes string          `json:"transaction_bytes"`
 		TransactionHash  string          `json:"transaction_hash"`
+		SigningVersion   int             `json:"signing_version"`
 		Payload          json.RawMessage `json:"payload"`
 	}
 }
 
-func checkSigned(t *testing.T, v txVector, body []byte) {
+func (v txVector) sender() KeyPair {
+	if IsNodeKeyText(v.Key) {
+		kp, _ := NodeKeyPairFromText(v.Key)
+		return kp
+	}
+	kp, _ := KeyPairFromHex(v.Key)
+	return kp
+}
+
+// paramsOf is the parameters with the command's own options beside them, under their names with the two dashes, as the
+// CLI passes them.
+func (v txVector) paramsOf() map[string]string {
+	out := map[string]string{}
+	for k, x := range v.Params {
+		out[k] = x
+	}
+	for k, x := range v.Options {
+		if x == true {
+			out["--"+k] = ""
+		} else {
+			out["--"+k] = fmt.Sprint(x)
+		}
+	}
+	return out
+}
+
+func (v txVector) message() string {
+	if v.Message == nil {
+		return ""
+	}
+	return *v.Message
+}
+
+// checkSigned compares the body and then every part of the signed envelope; recipient is the one a builder gave.
+func checkSigned(t *testing.T, v txVector, body, recipient []byte) {
 	t.Helper()
 	if hex.EncodeToString(body) != v.Expected.Body {
 		t.Errorf("%s body: %s != %s", v.Name, hex.EncodeToString(body), v.Expected.Body)
 		return
 	}
+	if v.Name == "claim-node/other-claimer" {
+		// kept as committed (bare node keys, which the tools no longer build): its notice has the wording of the tools
+		// before 0.7.2, so its body is compared and its envelope is not. node-keys.json has the claim with the notice of today.
+		return
+	}
 	def := CommandByName[v.Command]
-	kp, _ := KeyPairFromHex(v.Key)
-	var recipient []byte
+	kp := v.sender()
 	if def.Recipient == "required" {
-		r, err := ParseAddress(v.Params["recipient"], "")
+		r, err := ParseAccount(v.Params["recipient"], v.Chain, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		recipient = r.Bytes()
+	} else if strings.HasPrefix(def.Recipient, "from:") {
+		r, err := ParseAccount(v.Params[def.Recipient[5:]], "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,15 +287,20 @@ func checkSigned(t *testing.T, v txVector, body []byte) {
 	}
 	var escrow *Escrow
 	if v.Escrow != nil {
-		escrow = &Escrow{v.Escrow.Approver, v.Escrow.Commission, v.Escrow.Timeout, v.Escrow.Instruction}
+		escrow = &Escrow{Approver: v.Escrow.Approver, Commission: v.Escrow.Commission, Timeout: v.Escrow.Timeout, Instruction: v.Escrow.Instruction}
 	}
-	var msg []byte
-	if v.Message != nil {
-		msg = []byte(*v.Message)
-	}
+	msg := []byte(v.message())
 	if v.NodeRegistry != nil { // claim-node: the registered owner, and the notice when the signer is someone else
 		node, _ := KeyPairFromHex(v.Params["node_privkey"])
-		r, notice, err := ClaimNotice(v.NodeRegistry, node.PublicKey, kp.AccountBytes(), v.ReferenceBlock.Height)
+		name := node.PublicKey
+		if TypedNodeLayout(v.Command, v.Params) {
+			a, err := ReadNodeArg(v.Params["node_privkey"], false)
+			if err != nil {
+				t.Fatalf("%s: %v", v.Name, err)
+			}
+			name = a.Hash
+		}
+		r, notice, err := ClaimNotice(v.NodeRegistry, name, kp.AccountBytes(), NodeClaimDelayBlocks)
 		if err != nil {
 			t.Fatalf("%s: %v", v.Name, err)
 		}
@@ -228,25 +309,28 @@ func checkSigned(t *testing.T, v txVector, body []byte) {
 	ctx, _ := SigningContextOf(v.Genesis)
 	s, err := SignTransaction(Unsigned{Type: v.Type, Timestamp: v.Timestamp, Sender: kp.AccountBytes(), Recipient: recipient, Fee: v.Fee, Body: body, Escrow: escrow, Message: msg}, kp, ctx)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%s: %v", v.Name, err)
 	}
-	if hex.EncodeToString(s.Unsigned) != v.Expected.UnsignedBytes || hex.EncodeToString(s.Digest) != v.Expected.Digest || hex.EncodeToString(s.Signature) != v.Expected.Signature ||
-		hex.EncodeToString(s.Bytes) != v.Expected.TransactionBytes || hex.EncodeToString(s.Hash) != v.Expected.TransactionHash {
-		t.Errorf("%s: envelope differs\n got %x\nwant %s", v.Name, s.Unsigned, v.Expected.UnsignedBytes)
+	for _, c := range [][2]string{{hex.EncodeToString(s.Unsigned), v.Expected.UnsignedBytes}, {hex.EncodeToString(s.Digest), v.Expected.Digest},
+		{hex.EncodeToString(s.Signature), v.Expected.Signature}, {hex.EncodeToString(s.Bytes), v.Expected.TransactionBytes}, {hex.EncodeToString(s.Hash), v.Expected.TransactionHash}} {
+		if c[0] != c[1] || c[1] == "" {
+			t.Errorf("%s: envelope differs\n got %s\nwant %s", v.Name, c[0], c[1])
+		}
+	}
+	if s.SigningVersion != v.Expected.SigningVersion || v.Expected.SigningVersion == 0 {
+		t.Errorf("%s: signing version %d, want %d", v.Name, s.SigningVersion, v.Expected.SigningVersion)
 	}
 	var got, want map[string]any
 	b, _ := json.Marshal(s.Payload)
 	_ = json.Unmarshal(b, &got)
 	_ = json.Unmarshal(v.Expected.Payload, &want)
-	if !reflect.DeepEqual(got, want) {
+	if want == nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%s payload: %v != %v", v.Name, got, want)
 	}
 }
 
 func TestCoreTransactions(t *testing.T) {
-	var d struct{ Vectors []txVector }
-	loadVectors(t, "transactions.json", &d)
-	for _, v := range d.Vectors {
+	for _, v := range loadStrict[txVector](t, "transactions.json", "vectors") {
 		var body []byte
 		if v.Command == "send-zbc" {
 			n, _ := ParseInteger(v.Params["amount"], "int64", "amount")
@@ -255,26 +339,53 @@ func TestCoreTransactions(t *testing.T) {
 			n, _ := ParseInteger(v.Params["approval"], "uint32", "approval")
 			body, _ = ApprovalEscrowBody(uint32(n), unhex(t, v.Params["transaction_hash"]))
 		}
-		checkSigned(t, v, body)
+		checkSigned(t, v, body, nil)
 	}
 }
 
+func allVectors(t *testing.T) []txVector {
+	t.Helper()
+	all, typed := loadStrict[txVector](t, "transactions-all.json", "vectors"), loadStrict[txVector](t, "node-keys.json", "transactions")
+	if len(all) < 83 || len(typed) < 20 {
+		t.Fatalf("vectors missing: %d and %d read", len(all), len(typed))
+	}
+	return append(all, typed...)
+}
+
+// Every vector through the library: the commands of commands.go through their builder, the recipient included.
 func TestAllTransactionTypes(t *testing.T) {
-	var d struct{ Vectors []txVector }
-	loadVectors(t, "transactions-all.json", &d)
-	for _, v := range d.Vectors {
+	built := 0
+	for _, v := range allVectors(t) {
 		def := CommandByName[v.Command]
-		kp, _ := KeyPairFromHex(v.Key)
-		ctx, _ := SigningContextOf(v.Genesis)
-		in := CustomInput{Def: def, Params: v.Params, Sender: kp, Ctx: ctx, Timestamp: v.Timestamp}
+		if def == nil {
+			t.Errorf("%s: no such command: %s", v.Name, v.Command)
+			continue
+		}
+		kp := v.sender()
+		ctx, err := SigningContextOf(v.Genesis)
+		if err != nil {
+			t.Fatalf("%s: %v", v.Name, err)
+		}
+		in := CustomInput{Def: def, Params: v.paramsOf(), Sender: kp, Ctx: ctx, Timestamp: v.Timestamp}
 		if v.ReferenceBlock != nil {
 			in.Block = &ReferenceBlock{unhex(t, v.ReferenceBlock.BlockHash), v.ReferenceBlock.Height}
 		}
-		var body []byte
-		var err error
-		if def.Custom == "multisig" || def.Custom == "settle" {
+		var body, recipient []byte
+		switch {
+		case slices.Contains(CustomBuilders, def.Custom):
+			var b Built
+			b, err = Build(def, v.paramsOf(), BuildInput{Sender: kp, Ctx: ctx, Chain: v.Chain, MessageBytes: len(v.message())})
+			if err == nil && b.Type != v.Type {
+				t.Errorf("%s: type %d, want %d", v.Name, b.Type, v.Type)
+			}
+			body, recipient = b.Body, b.Recipient
+			built++
+		case def.Custom == "multisig" || def.Custom == "settle":
 			body, _, err = CustomBody(in)
-		} else {
+		case def.Custom == "batch" || def.Custom == "voucher_create" || def.Custom == "voucher_claim":
+			t.Errorf("%s: a vector of a command that has its own run: add its reading here", v.Name)
+			continue
+		default:
 			bc := &BodyContext{Sender: kp, Files: map[string][]byte{}, Computed: map[string][]byte{}}
 			for k, h := range v.Files {
 				bc.Files[k] = unhex(t, h)
@@ -287,14 +398,51 @@ func TestAllTransactionTypes(t *testing.T) {
 			t.Errorf("%s: %v", v.Name, err)
 			continue
 		}
-		checkSigned(t, v, body)
+		checkSigned(t, v, body, recipient)
+	}
+	if built == 0 {
+		t.Error("no vector went through a builder")
+	}
+}
+
+// Every command, and every command that sends nothing, has a vector: of transactions-all.json or node-keys.json, or a
+// case of commands.json that ends with exit 0 (voucher-create's keys are random: scripts/check-commands-cli.py).
+func TestEveryCommandHasAVector(t *testing.T) {
+	have := map[string]bool{"voucher-create": true}
+	for _, v := range allVectors(t) {
+		have[v.Command] = true
+	}
+	var d struct {
+		Vectors []struct {
+			Args     []string
+			Expected struct {
+				ExitCode *int `json:"exit_code"`
+			}
+		}
+	}
+	loadVectors(t, "commands.json", &d)
+	for _, c := range d.Vectors {
+		if c.Expected.ExitCode != nil && *c.Expected.ExitCode == 0 {
+			have[c.Args[0]] = true
+		}
+	}
+	if len(Commands) != 86 || len(Helpers) != 10 {
+		t.Errorf("%d commands and %d helpers, want 86 and 10", len(Commands), len(Helpers))
+	}
+	for _, c := range Commands {
+		if !have[c.Command] {
+			t.Errorf("%s: no vector", c.Command)
+		}
+	}
+	for _, h := range Helpers {
+		if !have[h.Command] {
+			t.Errorf("%s: no vector", h.Command)
+		}
 	}
 }
 
 func TestClaimNoticeRefusals(t *testing.T) {
-	var d struct{ Vectors []txVector }
-	loadVectors(t, "transactions-all.json", &d)
-	for _, v := range d.Vectors {
+	for _, v := range loadStrict[txVector](t, "transactions-all.json", "vectors") {
 		if v.Name != "claim-node/other-claimer" {
 			continue
 		}
@@ -313,7 +461,7 @@ func TestClaimNoticeRefusals(t *testing.T) {
 			registry any
 			why      string
 		}{{map[string]any{"nodes": []any{}}, "not in the node's registry"}, {map[string]any{"nodes": noOwner}, "no owner account"}} {
-			if _, _, err := ClaimNotice(c.registry, node.PublicKey, kp.AccountBytes(), 1000); err == nil || !strings.Contains(err.Error(), c.why) {
+			if _, _, err := ClaimNotice(c.registry, node.PublicKey, kp.AccountBytes(), NodeClaimDelayBlocks); err == nil || !strings.Contains(err.Error(), c.why) {
 				t.Errorf("claim notice: want %q, got %v", c.why, err)
 			}
 		}

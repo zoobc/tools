@@ -221,3 +221,81 @@ func SS58Decode(s string) (prefix int, accountID []byte, ok bool) {
 	}
 	return prefix, body[plen:], true
 }
+
+// Bech32EncodePlain encodes plain bech32 with an 8-bit payload (a Cardano enterprise address).
+func Bech32EncodePlain(hrp string, payload []byte) string {
+	in := make([]int, len(payload))
+	for i, b := range payload {
+		in[i] = int(b)
+	}
+	d, _ := convertBits(in, 8, 5, true)
+	pm := bech32Polymod(append(append(bech32HrpExpand(hrp), d...), 0, 0, 0, 0, 0, 0)) ^ 1
+	var sb strings.Builder
+	sb.WriteString(hrp + "1")
+	for _, x := range d {
+		sb.WriteByte(bech32Charset[x])
+	}
+	for i := 0; i < 6; i++ {
+		sb.WriteByte(bech32Charset[(pm>>(5*uint(5-i)))&31])
+	}
+	return sb.String()
+}
+
+var keccakRC = [24]uint64{0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x8000000080008000, 0x000000000000808B, 0x0000000080000001,
+	0x8000000080008081, 0x8000000000008009, 0x000000000000008A, 0x0000000000000088, 0x0000000080008009, 0x000000008000000A,
+	0x000000008000808B, 0x800000000000008B, 0x8000000000008089, 0x8000000000008003, 0x8000000000008002, 0x8000000000000080,
+	0x000000000000800A, 0x800000008000000A, 0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008}
+
+var keccakRot = [5][5]uint{{0, 36, 3, 41, 18}, {1, 44, 10, 45, 2}, {62, 6, 43, 15, 61}, {28, 55, 25, 21, 56}, {27, 20, 39, 8, 14}}
+
+// Keccak256 is Keccak-256 as Ethereum uses it (padding byte 0x01, not SHA3's 0x06): the EIP-55 checksum of an address
+// in mixed case. The standard library has SHA3-256 only.
+func Keccak256(data []byte) []byte {
+	const rate = 136
+	msg := append(append([]byte{}, data...), 0x01)
+	for len(msg)%rate != 0 {
+		msg = append(msg, 0)
+	}
+	msg[len(msg)-1] |= 0x80
+	var a [5][5]uint64 // a[x][y]
+	for off := 0; off < len(msg); off += rate {
+		for i := 0; i < rate/8; i++ {
+			var w uint64
+			for k := 0; k < 8; k++ {
+				w |= uint64(msg[off+8*i+k]) << (8 * uint(k))
+			}
+			a[i%5][i/5] ^= w
+		}
+		for _, rc := range keccakRC {
+			var c, d [5]uint64
+			for x := 0; x < 5; x++ {
+				c[x] = a[x][0] ^ a[x][1] ^ a[x][2] ^ a[x][3] ^ a[x][4]
+			}
+			for x := 0; x < 5; x++ {
+				n := c[(x+1)%5]
+				d[x] = c[(x+4)%5] ^ (n<<1 | n>>63)
+			}
+			var b [5][5]uint64
+			for x := 0; x < 5; x++ {
+				for y := 0; y < 5; y++ {
+					v, r := a[x][y]^d[x], keccakRot[x][y]
+					b[y][(2*x+3*y)%5] = v<<r | v>>(64-r)
+				}
+			}
+			for x := 0; x < 5; x++ {
+				for y := 0; y < 5; y++ {
+					a[x][y] = b[x][y] ^ (^b[(x+1)%5][y] & b[(x+2)%5][y])
+				}
+			}
+			a[0][0] ^= rc
+		}
+	}
+	out := make([]byte, 32)
+	for i := 0; i < 4; i++ {
+		w := a[i%5][i/5]
+		for k := 0; k < 8; k++ {
+			out[8*i+k] = byte(w >> (8 * uint(k)))
+		}
+	}
+	return out
+}

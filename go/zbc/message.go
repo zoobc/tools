@@ -4,7 +4,6 @@
 package zbc
 
 import (
-	"crypto/ed25519"
 	"crypto/sha3"
 	"encoding/hex"
 )
@@ -72,7 +71,7 @@ func verifyDigest(address string, digest, signature []byte) bool {
 	if pub == nil || len(signature) != 64 {
 		return false
 	}
-	return ed25519.Verify(ed25519.PublicKey(pub), digest, signature)
+	return Ed25519Verify(digest, signature, pub)
 }
 
 // VerifyMessage checks a ZBC-MSG-v2 signature for the chain genesisHash; false for anything that does not verify, never panics.

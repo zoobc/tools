@@ -25,6 +25,7 @@ const ZooBCCoinType = 883
 type KeyPair struct {
 	Seed      []byte
 	PublicKey []byte
+	node      *NodeKey // set when the pair is a node on a chain with typed node keys (node_key.go)
 }
 
 // KeyPairFromSeed derives the key pair of a 32-byte seed.
@@ -45,17 +46,40 @@ func KeyPairFromHex(seedHex string) (KeyPair, error) {
 	return KeyPairFromSeed(seed)
 }
 
-// Address is the ZBC_ form of the public key.
-func (k KeyPair) Address() string { return MustEncodeZbcAddress(k.PublicKey, "ZBC") }
+// Address is the ZBC_ form of the public key; for a node's typed key, its name.
+func (k KeyPair) Address() string {
+	if k.node != nil {
+		return k.node.Name()
+	}
+	return MustEncodeZbcAddress(k.PublicKey, "ZBC")
+}
 
-// NodeAddress is the ZNK_ form of the same key.
-func (k KeyPair) NodeAddress() string { return MustEncodeZbcAddress(k.PublicKey, "ZNK") }
+// NodeAddress is the ZNK_ form of the same key; for a node's typed key, its name.
+func (k KeyPair) NodeAddress() string {
+	if k.node != nil {
+		return k.node.Name()
+	}
+	return MustEncodeZbcAddress(k.PublicKey, "ZNK")
+}
 
-// AccountBytes is the 36-byte typed account address: 00000000 || public key.
-func (k KeyPair) AccountBytes() []byte { return TypedAddress(TypeZooBC, k.PublicKey) }
+// AccountBytes is the 36-byte typed account address: 00000000 || public key; for a node's typed key, the node's own account.
+func (k KeyPair) AccountBytes() []byte {
+	if k.node != nil {
+		return k.node.AccountBytes()
+	}
+	return TypedAddress(TypeZooBC, k.PublicKey)
+}
 
 // Sign is a detached Ed25519 signature with the seed.
 func (k KeyPair) Sign(msg []byte) []byte { return ed25519.Sign(ed25519.NewKeyFromSeed(k.Seed), msg) }
+
+// SignDigest is the transaction signature over a signing digest: Sign, or a node's typed signature.
+func (k KeyPair) SignDigest(digest []byte) []byte {
+	if k.node != nil {
+		return NodeSign(NodeDutyDomain, digest, k)
+	}
+	return k.Sign(digest)
+}
 
 // RandomSeed is a fresh 32-byte seed from crypto/rand.
 func RandomSeed() []byte {

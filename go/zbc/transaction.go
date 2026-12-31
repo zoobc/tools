@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"strconv"
 )
 
 // Transaction types the core knows by name; the rest come from the command table.
@@ -35,23 +36,59 @@ type Escrow struct {
 	Commission  int64
 	Timeout     int64
 	Instruction string
+	// ApproverBytes is the approver as typed bytes, instead of Approver.
+	ApproverBytes []byte
+	// EscrowRequestID is the EscrowRequest this escrow funds (signing.md 3); 0 = none.
+	EscrowRequestID int64
+}
+
+// ApproverAccount is the approver's typed account bytes.
+func (e Escrow) ApproverAccount() ([]byte, error) {
+	if len(e.ApproverBytes) > 0 {
+		return e.ApproverBytes, nil
+	}
+	approver, err := ParseAccount(e.Approver, "", "approver")
+	if err != nil {
+		return nil, err
+	}
+	return approver.Bytes(), nil
 }
 
 // Bytes is the escrow block of the envelope (spec/signing.md section 3).
 func (e Escrow) Bytes() ([]byte, error) {
-	approver, err := ParseAddress(e.Approver, "")
+	approver, err := e.ApproverAccount()
 	if err != nil {
 		return nil, err
 	}
 	w := NewWriter()
-	w.Bytes(approver.Bytes()).I64(e.Commission).I64(e.Timeout).U32(uint32(len(e.Instruction))).Bytes([]byte(e.Instruction)).U8(0)
+	w.Bytes(approver).I64(e.Commission).I64(e.Timeout).U32(uint32(len(e.Instruction))).Bytes([]byte(e.Instruction))
+	if e.EscrowRequestID != 0 {
+		w.U8(1).U32(0).I64(e.EscrowRequestID)
+	} else {
+		w.U8(0)
+	}
 	return w.Finish(), nil
+}
+
+// Payload is the escrow object of the submit payload.
+func (e Escrow) Payload() (*EscrowPayload, error) {
+	approver, err := e.ApproverAccount()
+	if err != nil {
+		return nil, err
+	}
+	p := &EscrowPayload{ApproverAddress: hex.EncodeToString(approver), Commission: e.Commission, Timeout: e.Timeout, Instruction: e.Instruction}
+	if e.EscrowRequestID != 0 {
+		p.MultiParty, p.EscrowRequestID = true, strconv.FormatInt(e.EscrowRequestID, 10)
+	}
+	return p, nil
 }
 
 // SigningContext is the chain a signature is for: Version 2 with GenesisHash, or 1 (legacy).
 type SigningContext struct {
 	Version     int
 	GenesisHash []byte
+	// TypedNodeKeys is what node/info said of the chain's node keys (NodeInfo.TypedNodeKeys); nil = nothing.
+	TypedNodeKeys *bool
 }
 
 // SigningContextOf reads --genesis: 64 hex, or "v1"/"legacy".
@@ -157,6 +194,8 @@ type EscrowPayload struct {
 	Commission      int64  `json:"commission"`
 	Timeout         int64  `json:"timeout"`
 	Instruction     string `json:"instruction,omitempty"`
+	MultiParty      bool   `json:"multi_party,omitempty"`
+	EscrowRequestID string `json:"escrow_request_id,omitempty"`
 }
 
 // Payload is the JSON object POST /api/v1/transactions takes (spec/api.md section 2).
@@ -185,14 +224,27 @@ type Signed struct {
 	GenesisHash    []byte
 }
 
-// SignTransaction builds, signs and hashes a transaction for the chain of ctx.
+// SignTransaction builds, signs and hashes a transaction for the chain of ctx. A NodeAccountError, before anything is
+// signed, when the recipient or the escrow approver is a node's own account (type 17).
 func SignTransaction(tx Unsigned, kp KeyPair, ctx SigningContext) (Signed, error) {
+	if IsNodeAccount(tx.Recipient) {
+		return Signed{}, &NodeAccountError{NodeReceivesNothing}
+	}
+	if tx.Escrow != nil {
+		approver, err := tx.Escrow.ApproverAccount()
+		if err != nil {
+			return Signed{}, err
+		}
+		if IsNodeAccount(approver) {
+			return Signed{}, &NodeAccountError{NodeApprovesNoEscrow}
+		}
+	}
 	unsigned, err := UnsignedBytes(tx)
 	if err != nil {
 		return Signed{}, err
 	}
 	digest := SigningDigest(unsigned, ctx)
-	sig := kp.Sign(digest)
+	sig := kp.SignDigest(digest)
 	full := append(append([]byte{}, unsigned...), sig...)
 	// 0.6.0 (rule typed_accounts_only): sender and recipient go typed, as signed (the node refuses a bare 32-byte key).
 	recipient := ""
@@ -209,8 +261,7 @@ func SignTransaction(tx Unsigned, kp KeyPair, ctx SigningContext) (Signed, error
 		p.MessageHex = hex.EncodeToString(tx.Message)
 	}
 	if tx.Escrow != nil {
-		approver, _ := ParseAddress(tx.Escrow.Approver, "")
-		p.Escrow = &EscrowPayload{hex.EncodeToString(approver.Bytes()), tx.Escrow.Commission, tx.Escrow.Timeout, tx.Escrow.Instruction}
+		p.Escrow, _ = tx.Escrow.Payload()
 	}
 	sum := sha3.Sum256(full)
 	return Signed{unsigned, digest, sig, full, sum[:], p, ctx.Version, ctx.GenesisHash}, nil

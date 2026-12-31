@@ -4,9 +4,9 @@ name: go
 
 on:
   push:
-    paths: ["go/**", "spec/**", ".github/workflows/go.yml"]
+    paths: ["go/**", "spec/**", "scripts/**", ".github/workflows/go.yml"]
   pull_request:
-    paths: ["go/**", "spec/**", ".github/workflows/go.yml"]
+    paths: ["go/**", "spec/**", "scripts/**", ".github/workflows/go.yml"]
 
 jobs:
   test:
@@ -23,3 +23,7 @@ jobs:
         run: cd go && go run ./internal/gen && git diff --exit-code -- zbc/commands_gen.go cmd && test -z "$(gofmt -l .)"
       - name: Vet, build every program, run every vector
         run: cd go && go vet ./... && go build ./... && go test ./...
+      - name: Typed node keys against a stand-in node
+        run: cd go && go build -o /tmp/zbc-cli ./cmd/zbc-cli && python3 ../scripts/check-node-key-cli.py /tmp/zbc-cli
+      - name: Every command against a stand-in node
+        run: python3 scripts/check-commands-cli.py /tmp/zbc-cli
