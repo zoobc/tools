@@ -8,7 +8,8 @@ namespace Zoobc\Zbc;
 /** Which chain a signature is for: version 2 with its genesis hash, or 1 (legacy). */
 final class SigningContext
 {
-    public function __construct(public readonly int $version, public readonly string $genesisHash = '') {}
+    /** $typedNodeKeys: what node/info said of the chain's node keys (NodeKeys::typedNodeKeys); null = nothing. */
+    public function __construct(public readonly int $version, public readonly string $genesisHash = '', public readonly ?bool $typedNodeKeys = null) {}
     /** Reads --genesis: 64 hex, or 'v1'/'legacy'. */
     public static function of(string $genesis): self
     {

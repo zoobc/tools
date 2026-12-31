@@ -32,17 +32,22 @@ final class Transaction
     /** The int64 id: the first 8 bytes of the hash, little-endian, signed. */
     public static function id(string $hash): int { return Encoding::readLe64($hash, 0); }
 
-    /** Build, sign and hash a transaction for the chain of $ctx. */
+    /**
+     * Build, sign and hash a transaction for the chain of $ctx; $recipient is typed bytes or ''.
+     * NodeAccountError, before anything is signed, when the recipient or the escrow approver is a node's own account.
+     */
     public static function sign(int $type, int $timestamp, KeyPair $sender, string $recipient, int $fee, string $body, SigningContext $ctx,
                                 ?Escrow $escrow = null, string $message = '', int $version = 1): SignedTransaction
     {
+        if (Address::isNodeAccount($recipient)) { throw new NodeAccountError(Address::NODE_RECEIVES_NOTHING); }
+        if ($escrow && Address::isNodeAccount($escrow->approverAccount())) { throw new NodeAccountError(Address::NODE_APPROVES_NO_ESCROW); }
         $unsigned = self::unsignedBytes($type, $timestamp, $sender->accountBytes(), $recipient, $fee, $body, $escrow, $message, $version);
         $digest = self::signingDigest($unsigned, $ctx);
-        $signature = $sender->sign($digest);
+        $signature = $sender->signDigest($digest);
         $full = $unsigned . $signature;
         // 0.6.0 (rule typed_accounts_only): sender and recipient go typed, as signed (the node refuses a bare 32-byte key).
         $recipientJson = $recipient === '' ? '' : bin2hex($recipient);
-        $payload = ['version' => $version, 'timestamp' => $timestamp, 'sender_account_address' => bin2hex("\0\0\0\0" . $sender->publicKey), 'recipient_account_address' => $recipientJson,
+        $payload = ['version' => $version, 'timestamp' => $timestamp, 'sender_account_address' => bin2hex($sender->accountBytes()), 'recipient_account_address' => $recipientJson,
                     'transaction_type' => $type, 'fee' => $fee, 'transaction_body_bytes' => bin2hex($body), 'signature' => bin2hex($signature)];
         if ($message !== '') { $payload['message_hex'] = bin2hex($message); }
         if ($escrow) { $payload['escrow'] = $escrow->payload(); }

@@ -14,6 +14,8 @@ final class Message
 {
     public const SCHEME = 'ZBC-MSG-v2';
     public const SCHEME_V1 = 'ZBC-MSG-v1';
+    /** How an answer names a v1 signature that still verifies. */
+    public const SCHEME_V1_ACCEPTED = 'ZBC-MSG-v1 (accepted until 2026-12-01)';
     /** 2026-12-01T00:00:00Z: v1 signatures are refused from here on. */
     public const V1_SUNSET = 1796083200;
 

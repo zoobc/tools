@@ -4,9 +4,9 @@ name: php
 
 on:
   push:
-    paths: ["php/**", "spec/**", ".github/workflows/php.yml"]
+    paths: ["php/**", "spec/**", "scripts/**", "py/**", ".github/workflows/php.yml"]
   pull_request:
-    paths: ["php/**", "spec/**", ".github/workflows/php.yml"]
+    paths: ["php/**", "spec/**", "scripts/**", "py/**", ".github/workflows/php.yml"]
 
 jobs:
   test:
@@ -27,3 +27,7 @@ jobs:
         run: cd php && php tests/run.php
       - name: Composer autoload and the installed command
         run: cd php && composer validate --strict && composer install --no-interaction --quiet && test -f vendor/autoload.php && php bin/zbc-cli list | head -1
+      - name: Typed node keys against a stand-in node
+        run: python3 scripts/check-node-key-cli.py php php/bin/zbc-cli
+      - name: Every command against a stand-in node
+        run: python3 scripts/check-commands-cli.py php php/bin/zbc-cli

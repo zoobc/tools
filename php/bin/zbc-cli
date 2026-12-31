@@ -2,7 +2,7 @@
 <?php
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2024-2026 ZooBC Foundation and Roberto Capodieci
-// zbc-cli: every ZooBC transaction as a subcommand, plus sign-message and verify-message.
+// zbc-cli: every ZooBC transaction as a subcommand, the commands that send nothing, and the message commands.
 declare(strict_types=1);
 
 foreach ([__DIR__ . '/../vendor/autoload.php', __DIR__ . '/../../../autoload.php'] as $autoload) {
@@ -15,10 +15,12 @@ if (!class_exists(\Zoobc\Zbc\Cli::class)) {
 }
 
 $io = new \Zoobc\Zbc\Io(
-    fn() => stream_get_contents(STDIN) ?: '',
+    fn() => (string) stream_get_contents(STDIN),   // "0" is a text, not nothing
     function (string $s): void { fwrite(STDOUT, $s); },
     function (string $s): void { fwrite(STDERR, $s); },
     fn(string $k) => getenv($k) === false ? null : getenv($k),
-    function_exists('posix_isatty') ? posix_isatty(STDIN) : false,
+    \Zoobc\Zbc\Terminal::isTty(STDIN),
+    // one line asked at the terminal; a secret is not shown while it is typed, and is not read where it would be shown
+    fn(string $prompt, bool $secret): ?string => \Zoobc\Zbc\Terminal::ask($prompt, $secret, STDIN, STDERR, \Zoobc\Zbc\Terminal::shell()),
 );
 exit(\Zoobc\Zbc\Cli::run(array_slice($argv, 1), $io));

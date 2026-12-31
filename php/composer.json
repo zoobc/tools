@@ -5,7 +5,7 @@
     "license": "MIT",
     "authors": [{ "name": "ZooBC Foundation and Roberto Capodieci", "email": "info@zoobc.foundation" }],
     "homepage": "https://github.com/zoobc/tools",
-    "require": { "php": ">=8.1", "ext-sodium": "*", "ext-json": "*", "ext-hash": "*" },
+    "require": { "php": ">=8.1", "ext-sodium": "*", "ext-json": "*", "ext-hash": "*", "ext-mbstring": "*" },
     "autoload": { "psr-4": { "Zoobc\\Zbc\\": "src/" } },
     "bin": ["bin/zbc-cli"],
     "scripts": { "test": "php tests/run.php", "gen": "php bin/gen-commands.php" }
