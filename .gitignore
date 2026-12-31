@@ -10,3 +10,4 @@ target/
 /.build/
 /.build-*/
 /Package.resolved
+__pycache__/
