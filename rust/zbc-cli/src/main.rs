@@ -4,5 +4,5 @@
 //! zbc-cli: every ZooBC transaction as a subcommand, plus sign-message and verify-message.
 
 fn main() {
-    std::process::exit(zbc::cli::run(&std::env::args().skip(1).collect::<Vec<_>>()));
+    std::process::exit(zbc::cli::main());
 }

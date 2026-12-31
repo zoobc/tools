@@ -4,9 +4,9 @@ name: rust
 
 on:
   push:
-    paths: ["rust/**", "spec/**", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "spec/**", "scripts/**", ".github/workflows/rust.yml"]
   pull_request:
-    paths: ["rust/**", "spec/**", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "spec/**", "scripts/**", ".github/workflows/rust.yml"]
 
 jobs:
   test:
@@ -17,6 +17,10 @@ jobs:
         with:
           components: rustfmt
       - name: Generated files are current
-        run: cd rust && cargo run -q -p gen && git diff --exit-code -- zbc/src/commands_gen.rs zbc-cli/src/bin
+        run: cd rust && cargo run -q --locked -p gen && git diff --exit-code -- zbc/src/commands_gen.rs zbc-cli/src/bin
       - name: Build every program and run every vector
-        run: cd rust && cargo build --release && cargo test --release
+        run: cd rust && cargo build --release --locked && cargo test --release --locked
+      - name: Typed node keys against a stand-in node
+        run: python3 scripts/check-node-key-cli.py rust/target/release/zbc-cli
+      - name: Every command against a stand-in node
+        run: python3 scripts/check-commands-cli.py rust/target/release/zbc-cli

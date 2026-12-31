@@ -5,9 +5,9 @@ resolver = "2"
 members = ["zbc", "zbc-cli", "gen"]
 
 [workspace.package]
-version = "0.2.2"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 authors = ["ZooBC Foundation and Roberto Capodieci <info@zoobc.foundation>"]
 repository = "https://github.com/zoobc/tools"
-rust-version = "1.75"
+rust-version = "1.85"

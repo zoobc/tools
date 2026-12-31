@@ -3,7 +3,7 @@
 
 //! The transaction envelope, escrow block, chain-bound digest, signature, hash and submit payload (spec/signing.md).
 
-use crate::address::{parse_address, EMPTY};
+use crate::address::{is_node_account, parse_account, EMPTY, NODE_APPROVES_NO_ESCROW, NODE_RECEIVES_NOTHING};
 use crate::encoding::is_hex;
 use crate::keys::KeyPair;
 use serde::{Deserialize, Serialize};
@@ -51,20 +51,43 @@ pub fn empty_account() -> Vec<u8> {
 }
 
 /// Escrow terms of a transfer (the --escrow-* options); `timeout` is an absolute Unix time in seconds.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Escrow {
     pub approver: String,
     pub commission: i64,
     pub timeout: i64,
     pub instruction: String,
+    /// The approver as typed bytes, instead of `approver`; empty = read `approver`.
+    pub approver_bytes: Vec<u8>,
+    /// The EscrowRequest this escrow funds (signing.md 3); 0 = none.
+    pub escrow_request_id: i64,
 }
 
 impl Escrow {
+    /// The approver's typed account bytes. A node's name is refused in the node's own words.
+    pub fn approver_account(&self) -> Result<Vec<u8>, String> {
+        if !self.approver_bytes.is_empty() {
+            return Ok(self.approver_bytes.clone());
+        }
+        Ok(parse_account(&self.approver, "", "approver")?.bytes())
+    }
     /// The escrow block of the envelope (spec/signing.md section 3).
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
-        let approver = parse_address(&self.approver, "")?;
-        Ok(Writer::new().bytes(&approver.bytes()).i64(self.commission).i64(self.timeout)
-            .u32(self.instruction.len() as u32).bytes(self.instruction.as_bytes()).u8(0).finish())
+        let mut w = Writer::new().bytes(&self.approver_account()?).i64(self.commission).i64(self.timeout)
+            .u32(self.instruction.len() as u32).bytes(self.instruction.as_bytes());
+        w = if self.escrow_request_id != 0 { w.u8(1).u32(0).i64(self.escrow_request_id) } else { w.u8(0) };
+        Ok(w.finish())
+    }
+    /// The escrow object of the submit payload.
+    pub fn to_payload(&self) -> Result<EscrowPayload, String> {
+        Ok(EscrowPayload {
+            approver_address: hex::encode(self.approver_account()?),
+            commission: self.commission,
+            timeout: self.timeout,
+            instruction: if self.instruction.is_empty() { None } else { Some(self.instruction.clone()) },
+            multi_party: (self.escrow_request_id != 0).then_some(true),
+            escrow_request_id: (self.escrow_request_id != 0).then(|| self.escrow_request_id.to_string()),
+        })
     }
 }
 
@@ -73,18 +96,20 @@ impl Escrow {
 pub struct SigningContext {
     pub version: u8,
     pub genesis_hash: Vec<u8>,
+    /// What node/info said of the chain's node keys (node_key::typed_node_keys); None = nothing.
+    pub typed_node_keys: Option<bool>,
 }
 
 impl SigningContext {
     /// Reads --genesis: 64 hex, or "v1"/"legacy".
     pub fn of(genesis: &str) -> Result<SigningContext, String> {
         if genesis == "v1" || genesis == "legacy" {
-            return Ok(SigningContext { version: 1, genesis_hash: Vec::new() });
+            return Ok(SigningContext { version: 1, genesis_hash: Vec::new(), typed_node_keys: None });
         }
         if !is_hex(genesis, 64) {
             return Err("--genesis must be the 64-hex genesis block hash (or 'v1' for the legacy digest)".into());
         }
-        Ok(SigningContext { version: 2, genesis_hash: hex::decode(genesis).unwrap() })
+        Ok(SigningContext { version: 2, genesis_hash: hex::decode(genesis).unwrap(), typed_node_keys: None })
     }
 }
 
@@ -147,6 +172,10 @@ pub struct EscrowPayload {
     pub timeout: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instruction: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub multi_party: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub escrow_request_id: Option<String>,
 }
 
 /// The JSON object POST /api/v1/transactions takes (spec/api.md section 2).
@@ -171,7 +200,8 @@ pub struct Payload {
 pub struct Signed {
     pub unsigned: Vec<u8>,
     pub digest: [u8; 32],
-    pub signature: [u8; 64],
+    /// 64 bytes, or 65 from a node's own account (type byte first).
+    pub signature: Vec<u8>,
     pub bytes: Vec<u8>,
     pub hash: [u8; 32],
     pub payload: Payload,
@@ -179,22 +209,26 @@ pub struct Signed {
     pub genesis_hash: Vec<u8>,
 }
 
-/// Build, sign and hash a transaction for the chain of `ctx`.
+/// Build, sign and hash a transaction for the chain of `ctx`. Refused, before anything is signed, when the recipient or the
+/// escrow approver is a node's own account (type 17): the error is then the node's own words.
 pub fn sign_transaction(tx: &Unsigned, kp: &KeyPair, ctx: &SigningContext) -> Result<Signed, String> {
+    if is_node_account(&tx.recipient) {
+        return Err(NODE_RECEIVES_NOTHING.into());
+    }
+    if let Some(e) = &tx.escrow {
+        if is_node_account(&e.approver_account()?) {
+            return Err(NODE_APPROVES_NO_ESCROW.into());
+        }
+    }
     let unsigned = unsigned_bytes(tx)?;
     let digest = signing_digest(&unsigned, ctx);
-    let signature = kp.sign(&digest);
+    let signature = kp.sign_digest(&digest);
     let mut bytes = unsigned.clone();
     bytes.extend_from_slice(&signature);
     // 0.6.0 (rule typed_accounts_only): sender and recipient go typed, as signed (the node refuses a bare 32-byte key).
     let recipient = if tx.recipient.is_empty() { String::new() } else { hex::encode(&tx.recipient) };
     let escrow = match &tx.escrow {
-        Some(e) => Some(EscrowPayload {
-            approver_address: hex::encode(parse_address(&e.approver, "")?.bytes()),
-            commission: e.commission,
-            timeout: e.timeout,
-            instruction: if e.instruction.is_empty() { None } else { Some(e.instruction.clone()) },
-        }),
+        Some(e) => Some(e.to_payload()?),
         None => None,
     };
     let payload = Payload {
@@ -205,7 +239,7 @@ pub fn sign_transaction(tx: &Unsigned, kp: &KeyPair, ctx: &SigningContext) -> Re
         transaction_type: tx.tx_type,
         fee: tx.fee,
         transaction_body_bytes: hex::encode(&tx.body),
-        signature: hex::encode(signature),
+        signature: hex::encode(&signature),
         message_hex: if tx.message.is_empty() { None } else { Some(hex::encode(&tx.message)) },
         escrow,
     };

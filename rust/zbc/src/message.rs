@@ -7,7 +7,6 @@
 use crate::address::decode_zbc_address;
 use crate::encoding::is_hex;
 use crate::keys::KeyPair;
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use sha3::{Digest, Sha3_256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -81,9 +80,7 @@ pub struct Verification {
 }
 
 fn verifies(pub_key: &[u8; 32], digest: &[u8; 32], signature: &[u8]) -> bool {
-    let Ok(vk) = VerifyingKey::from_bytes(pub_key) else { return false };
-    let Ok(sig) = Signature::from_slice(signature) else { return false };
-    vk.verify(digest, &sig).is_ok()
+    crate::keys::ed25519_verify(digest, signature, pub_key)
 }
 
 /// v2 first (needs the genesis), then v1 while `now` is before `V1_SUNSET`. Never panics.

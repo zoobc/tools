@@ -5,6 +5,7 @@ name = "gen"
 description = "Writes zbc/src/commands_gen.rs and zbc-cli/src/bin/*.rs from ../spec/transactions"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 publish = false

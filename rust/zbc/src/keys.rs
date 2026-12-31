@@ -6,7 +6,8 @@
 use crate::address::{encode_zbc_address, typed_address, ZOOBC};
 use crate::bip39_words::WORDS;
 use crate::encoding::is_hex;
-use ed25519_dalek::{Signer, SigningKey};
+use crate::node_key::{node_sign, NODE_DUTY_DOMAIN};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256, Sha512};
 
@@ -17,13 +18,15 @@ pub const ZOOBC_COIN_TYPE: u32 = 883;
 pub struct KeyPair {
     pub seed: [u8; 32],
     pub public_key: [u8; 32],
+    /// The pair is a node on a chain with typed node keys (`from_node_key_text`): its account and signatures are the node's own.
+    pub(crate) typed_node: bool,
 }
 
 impl KeyPair {
     pub fn from_seed(seed: &[u8]) -> Result<KeyPair, String> {
         let seed: [u8; 32] = seed.try_into().map_err(|_| "Private key must be 64 hex characters (32 bytes)".to_string())?;
         let sk = SigningKey::from_bytes(&seed);
-        Ok(KeyPair { seed, public_key: sk.verifying_key().to_bytes() })
+        Ok(KeyPair { seed, public_key: sk.verifying_key().to_bytes(), typed_node: false })
     }
     pub fn from_hex(seed_hex: &str) -> Result<KeyPair, String> {
         if !is_hex(seed_hex, 64) {
@@ -31,17 +34,21 @@ impl KeyPair {
         }
         KeyPair::from_seed(&hex::decode(seed_hex).unwrap())
     }
-    /// The ZBC_ form of the public key.
+    /// The ZBC_ form of the public key; for a node's typed key, its name.
     pub fn address(&self) -> String {
-        encode_zbc_address(&self.public_key, "ZBC").unwrap()
+        self.node_key().map(|k| k.name()).unwrap_or_else(|| encode_zbc_address(&self.public_key, "ZBC").unwrap())
     }
-    /// The ZNK_ form of the same key.
+    /// The ZNK_ form of the same key; for a node's typed key, its name.
     pub fn node_address(&self) -> String {
-        encode_zbc_address(&self.public_key, "ZNK").unwrap()
+        self.node_key().map(|k| k.name()).unwrap_or_else(|| encode_zbc_address(&self.public_key, "ZNK").unwrap())
     }
-    /// 36-byte typed account address: 00000000 || public key.
+    /// 36-byte typed account address: 00000000 || public key; for a node's typed key, the node's own account.
     pub fn account_bytes(&self) -> Vec<u8> {
-        typed_address(ZOOBC, &self.public_key)
+        self.node_key().map(|k| k.account_bytes()).unwrap_or_else(|| typed_address(ZOOBC, &self.public_key))
+    }
+    /// The transaction signature over a signing digest: 64 bytes, or a node's typed signature (65).
+    pub fn sign_digest(&self, digest: &[u8]) -> Vec<u8> {
+        if self.typed_node { node_sign(NODE_DUTY_DOMAIN, digest, self) } else { self.sign(digest).to_vec() }
     }
     /// Detached Ed25519 signature (64 bytes).
     pub fn sign(&self, msg: &[u8]) -> [u8; 64] {
@@ -121,4 +128,55 @@ pub fn wallet_account(mnemonic: &str, index: u32, passphrase: &str) -> Result<(K
     let path = format!("m/44'/{ZOOBC_COIN_TYPE}'/{index}'");
     let key = slip10_derive(&path, &mnemonic_to_seed(mnemonic, passphrase))?;
     Ok((KeyPair::from_seed(&key)?, path))
+}
+
+/// The points of small order as they may stand in a key or a signature (signing.md 1a): ten encodings, because the comparison
+/// leaves the sign bit, the top bit of the last byte, out. A public key or an R among them is refused, as libsodium and so the
+/// node do: with such a key one signature holds for every message.
+pub const SMALL_ORDER: [&str; 10] = [
+    "0100000000000000000000000000000000000000000000000000000000000000",
+    "0100000000000000000000000000000000000000000000000000000000000080",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000000000000080",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+];
+
+/// Whether these 32 bytes are a point of small order, compared with the sign bit (the top bit of the last byte) left out.
+pub fn has_small_order(point: &[u8]) -> bool {
+    if point.len() != 32 {
+        return false;
+    }
+    let mut masked = point.to_vec();
+    masked[31] &= 0x7f;
+    SMALL_ORDER.iter().any(|h| {
+        let mut e = hex::decode(h).unwrap();
+        e[31] &= 0x7f;
+        e == masked
+    })
+}
+
+/// Whether the `y` of an encoded point, its 255 low bits, is below 2^255 - 19: a canonical encoding.
+fn canonical_y(point: &[u8]) -> bool {
+    !(point[31] & 0x7f == 0x7f && point[1..31].iter().all(|&b| b == 0xff) && point[0] >= 0xed)
+}
+
+/// True when `signature` is a valid Ed25519 signature of `message` by `public_key`. Refuses what libsodium and so the node
+/// refuse (signing.md 1a): S not below the group order, a key or an R that is no canonical encoding or is a point of small order.
+pub fn ed25519_verify(message: &[u8], signature: &[u8], public_key: &[u8]) -> bool {
+    if signature.len() != 64 || public_key.len() != 32 {
+        return false;
+    }
+    let r = &signature[..32];
+    if has_small_order(public_key) || has_small_order(r) || !canonical_y(public_key) || !canonical_y(r) {
+        return false;
+    }
+    let Ok(pk) = <[u8; 32]>::try_from(public_key) else { return false };
+    let Ok(vk) = VerifyingKey::from_bytes(&pk) else { return false };
+    let Ok(sig) = Signature::from_slice(signature) else { return false };
+    vk.verify_strict(message, &sig).is_ok()
 }

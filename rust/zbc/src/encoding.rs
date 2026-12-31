@@ -199,6 +199,16 @@ pub fn bech32_decode_plain(s: &str) -> Option<(String, Vec<u8>)> {
     Some((hrp, convert_bits(&data, 5, 8, false)?))
 }
 
+/// Plain bech32 of an 8-bit payload.
+pub fn bech32_encode_plain(hrp: &str, data: &[u8]) -> String {
+    let d = convert_bits(data, 8, 5, true).unwrap_or_default();
+    let pm = polymod(hrp_expand(hrp).into_iter().chain(d.iter().map(|&x| x as u32)).chain([0u32; 6])) ^ 1;
+    let mut out = format!("{hrp}1");
+    out.extend(d.iter().map(|&x| CHARSET[x as usize] as char));
+    out.extend((0..6).map(|i| CHARSET[((pm >> (5 * (5 - i))) & 31) as usize] as char));
+    out
+}
+
 /// (prefix, 32-byte account id) of an SS58 address; checksum = BLAKE2b-512("SS58PRE" || body)[..2].
 pub fn ss58_decode(s: &str) -> Option<(u16, Vec<u8>)> {
     let raw = base58_decode(s, BITCOIN_ALPHABET)?;
