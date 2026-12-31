@@ -76,3 +76,13 @@ export function bech32DecodePlain(s: string): { hrp: string; bytes: Uint8Array }
   if (!bytes) return null;
   return { hrp: d.hrp, bytes: new Uint8Array(bytes) };
 }
+
+/** Plain bech32 of an 8-bit payload under a prefix (a Cardano address). */
+export function bech32EncodePlain(hrp: string, bytes: Uint8Array): string {
+  const data = convertBits(Array.from(bytes), 8, 5, true)!;
+  const pm = polymod(hrpExpand(hrp).concat(data, [0, 0, 0, 0, 0, 0])) ^ 1;
+  let out = hrp + "1";
+  for (const v of data) out += CHARSET[v];
+  for (let i = 0; i < 6; i++) out += CHARSET[(pm >>> (5 * (5 - i))) & 31];
+  return out;
+}

@@ -1,6 +1,6 @@
 {
   "name": "@zoobc/tools",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "ZooBC keys, addresses, transaction signing and the zbc-cli command line, for Node and the browser, no runtime dependencies",
   "license": "MIT",
   "author": "ZooBC Foundation and Roberto Capodieci",
@@ -16,7 +16,12 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
+      "node": "./dist/index.node.js",
       "import": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node-http.d.ts",
+      "import": "./dist/node-http.js"
     }
   },
   "bin": {

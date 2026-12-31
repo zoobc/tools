@@ -5,26 +5,49 @@
  * of spec/transactions (the encodings of index.json). Fields marked `computed` are produced by
  * the hooks in custom.ts.
  */
-import { parseAddress, parseKey32 } from "./address.js";
+import { isNodeName, NODE_NAME, NodeAccountError, parseAccount, parseKey32 } from "./address.js";
 import { keyPairFromSeed, KeyPair } from "./keys.js";
-import { usage } from "./errors.js";
+import { mayBeAKey, usage } from "./errors.js";
 import { ByteWriter, hexToBytes, isHex, utf8 } from "./util/bytes.js";
+import { stripOf } from "./util/text.js";
 import { FieldDef, ParamDef, TxDef } from "./spec.js";
 
 const INT_LIMITS: Record<string, [bigint, bigint]> = {
   int64: [-(1n << 63n), (1n << 63n) - 1n], uint64: [0n, (1n << 64n) - 1n], uint32: [0n, (1n << 32n) - 1n], uint8: [0n, 255n],
 };
 
+/** A refused value as an error text repeats it: never one that may be a private key given in the wrong place. */
+export function shown(value: string): string {
+  return mayBeAKey(value) ? "a text that may be a private key (not repeated here)" : `"${value}"`;
+}
+
+/**
+ * A whole number as it is written (cli-contract.md 7): the digits 0 to 9 and nothing else, `minus`: with a minus in front or
+ * without. No plus sign, no space or line end before or after, no digit of another script.
+ */
+export function digitsOnly(text: string, minus = false): boolean {
+  let i = minus && text.startsWith("-") ? 1 : 0;
+  if (i === text.length) return false;
+  for (; i < text.length; i++) { const c = text.charCodeAt(i); if (c < 48 || c > 57) return false; }
+  return true;
+}
+
 export function parseInteger(value: string, kind: string, name: string): bigint {
-  if (!/^-?\d+$/.test(value.trim())) throw usage(`${name} must be a whole number, got "${value}"`);
-  const v = BigInt(value.trim());
+  if (!digitsOnly(value, true)) throw usage(`${name} must be a whole number, got ${shown(value)}`);
+  const v = BigInt(value);
+  // the minus, not the value: -0 too; before the range, which would say less
+  if (value.startsWith("-") && (kind === "uint64" || kind === "uint32" || kind === "uint8")) throw usage(`${name} must not be negative, got: ${value}`);
   const lim = INT_LIMITS[kind] ?? INT_LIMITS.int64;
   if (v < lim[0] || v > lim[1]) throw usage(`${name} is out of range for ${kind}`);
   return v;
 }
 
-/** Check one parameter value against its kind; returns the value to keep (trimmed where it matters). */
+/** Check one parameter value against its kind; returns the value to keep. */
 export function validateParam(p: ParamDef, value: string): string {
+  // the bounds of the description (transactions/README.md, the row `params`), in this one place and before anything is asked
+  const size = utf8(value).length;
+  if (size < (p.min_bytes ?? 0)) throw usage(size === 0 ? `${p.name} must not be empty` : `${p.name} must be at least ${p.min_bytes} bytes long`);
+  if (p.max_bytes !== undefined && size > p.max_bytes) throw usage(`${p.name} must be at most ${p.max_bytes} bytes long, got ${size}`);
   switch (p.kind) {
     case "privkey": {
       const keys = p.list ? splitList(value) : [value];
@@ -32,20 +55,33 @@ export function validateParam(p: ParamDef, value: string): string {
         throw usage(p.list ? `${p.name} must be private keys of 64 hex characters, comma separated` : `${p.name} must be 64 hex characters (a 32-byte private key)`);
       return value;
     }
-    case "address":
-      try { parseAddress(value); } catch (e) { throw usage(`invalid ${p.name}: ${(e as Error).message}`); }
+    case "address": {
+      let account: Uint8Array;
+      try { account = parseAccount(value, "", p.name).bytes; } catch (e) {
+        if (e instanceof NodeAccountError) throw usage(e.message);
+        throw usage(`invalid ${p.name}: ${(e as Error).message}`);
+      }
+      if (p.zbc_only && (account[0] | account[1] | account[2] | account[3]) !== 0) throw usage(`invalid ${p.name}: a ZooBC account (ZBC_...) is needed here`);
       return value;
+    }
     case "address_list":
-      for (const a of splitList(value)) { try { parseAddress(a); } catch (e) { throw usage(`invalid ${p.name} entry ${a}: ${(e as Error).message}`); } }
+      for (const a of splitList(value)) { try { parseAccount(a); } catch (e) { throw usage(`invalid ${p.name} entry ${a}: ${(e as Error).message}`); } }
       return value;
-    case "key":
+    case "split_list":   // the shares are read when the body is built; a node's name is refused here
+      for (const it of splitList(value)) if (isNodeName(it)) throw usage(`invalid ${p.name} entry ${it}: ${NODE_NAME}`);
+      return value;
+    case "key": case "key32":
       try { parseKey32(value); } catch (e) { throw usage(`invalid ${p.name}: ${(e as Error).message}`); }
       return value;
     case "int64": case "uint64": case "uint32": case "uint8": {
       const n = parseInteger(value, p.kind, p.name);
+      // No number is negative (cli-contract.md 7): the minus is refused, so -0 too. An id may have one: 8 bytes of a hash read
+      // with a sign, kind int64 and no `min`.
+      if (value.startsWith("-") && (p.kind !== "int64" || (p.min ?? -1) >= 0)) throw usage(`${p.name} must not be negative, got: ${value}`);
       if ((p.min !== undefined && n < BigInt(p.min)) || (p.max !== undefined && n > BigInt(p.max)))
-        throw usage(`${p.name} must be between ${p.min ?? "-inf"} and ${p.max ?? "inf"}`);
-      return value.trim();
+        throw usage(p.max === undefined ? `${p.name} must be at least ${p.min}` : `${p.name} must be between ${p.min ?? 0} and ${p.max}`);
+      if (p.not_zero && n === 0n) throw usage(`${p.name} must not be 0`);
+      return value;
     }
     case "hex32":
       if (!isHex(value, 64)) throw usage(`${p.name} must be 64 hex characters (32 bytes)`);
@@ -53,22 +89,21 @@ export function validateParam(p: ParamDef, value: string): string {
     case "hexbytes":
       if (!isHex(value)) throw usage(`${p.name} must be hex`);
       return value;
-    case "string": case "file":
-      return value;
     default:
       return value;
   }
 }
 
+/** The entries of a comma separated list. A line end is no space of a list: the entry is refused with it. */
 export function splitList(s: string): string[] {
-  return s.split(",").map((x) => x.trim()).filter((x) => x.length > 0);
+  return s.split(",").map((x) => stripOf(x, " \t")).filter((x) => x.length > 0);
 }
 
 export interface BodyContext {
   /** The signing key pair (for `sender_address`). */
   sender: KeyPair;
-  /** Bytes of `file` parameters, by parameter name, as hex. */
-  files?: Record<string, string>;
+  /** Bytes of `file` parameters, by parameter name. */
+  files?: Record<string, Uint8Array>;
   /** Values produced by custom hooks, by field name. */
   computed?: Record<string, Uint8Array>;
 }
@@ -90,12 +125,12 @@ export function percentToBasisPoints(pct: string, src = "share"): number {
   const dot = pct.indexOf(".");
   const intPart = dot < 0 ? pct : pct.slice(0, dot);
   let frac = dot < 0 ? "" : pct.slice(dot + 1);
-  if (frac.length > 2) throw usage(`${src}: share "${pct}" takes at most two decimals`);
+  if (frac.length > 2) throw usage(`${src}: share ${shown(pct)} takes at most two decimals`);
   while (frac.length < 2) frac += "0";
   const digits = (intPart || "0") + frac;
-  if (!/^[0-9]+$/.test(digits)) throw usage(`${src}: share "${pct}" is not a number`);
-  const n = Number(digits);
-  if (n < 1 || n > SPLIT_POLICY_SCALE) throw usage(`${src}: share "${pct}" must be between 0.01 and 100`);
+  if (!digitsOnly(digits)) throw usage(`${src}: share ${shown(pct)} is not a number`);
+  const n = digits.length > 12 ? SPLIT_POLICY_SCALE + 1 : Number(digits);
+  if (n < 1 || n > SPLIT_POLICY_SCALE) throw usage(`${src}: share ${shown(pct)} must be between 0.01 and 100`);
   return n;
 }
 
@@ -106,7 +141,11 @@ export function encodeField(f: FieldDef, params: Record<string, string>, ctx: Bo
   if (f.when_zero && (value === "" || BigInt(value) <= 0n)) value = params[f.when_zero] ?? "0";
   switch (f.encoding) {
     case "u8": return w.u8(Number(parseInteger(value, "uint8", f.name))).finish();
-    case "u16le": return w.u16(Number(parseInteger(value, "uint32", f.name))).finish();
+    case "u16le": {
+      const n = parseInteger(value, "uint32", f.name);
+      if (n > 65535n) throw usage(`${f.name} must be between 0 and 65535`);   // refused, never cut
+      return w.u16(Number(n)).finish();
+    }
     case "u32le": return w.u32(Number(parseInteger(value, "uint32", f.name))).finish();
     case "u64le": return w.i64(parseInteger(value, "int64", f.name)).finish();
     case "hex": {
@@ -114,22 +153,30 @@ export function encodeField(f: FieldDef, params: Record<string, string>, ctx: Bo
       if (f.size !== undefined && b.length !== f.size) throw usage(`${f.from} must be ${f.size} bytes (${2 * f.size} hex)`);
       return b;
     }
-    case "hex16": { const b = hexToBytes(value); return w.u16(b.length).bytes(b).finish(); }
+    case "hex16": case "str16": {   // a length of two bytes: more is refused, never cut (commands.md 1)
+      const b = f.encoding === "hex16" ? hexToBytes(value) : utf8(value);
+      if (b.length > 65535) throw usage(`${f.from} is longer than 65535 bytes`);
+      return w.u16(b.length).bytes(b).finish();
+    }
     case "bytes32": {
-      const b = hexToBytes(ctx.files && f.from in ctx.files ? ctx.files[f.from] : value);
+      const b = ctx.files && f.from in ctx.files ? ctx.files[f.from] : hexToBytes(value);
       return w.u32(b.length).bytes(b).finish();
     }
-    case "str16": { const b = utf8(value); return w.u16(b.length).bytes(b).finish(); }
+    case "str8": {
+      const b = utf8(value);
+      if (b.length > 255) throw usage(`${f.from} is longer than 255 bytes`);
+      return w.u8(b.length).bytes(b).finish();
+    }
     case "str32": { const b = utf8(value); return w.u32(b.length).bytes(b).finish(); }
-    case "address": return parseAddress(value).bytes;
-    case "address32": { const a = parseAddress(value).bytes; return w.u32(a.length).bytes(a).finish(); }
-    case "address8": { const a = parseAddress(value).bytes; return w.u8(a.length).bytes(a).finish(); }
-    case "address_list": { for (const a of splitList(value)) w.bytes(parseAddress(a).bytes); return w.finish(); }
+    case "address": return parseAccount(value, "", f.from).bytes;
+    case "address32": { const a = parseAccount(value, "", f.from).bytes; return w.u32(a.length).bytes(a).finish(); }
+    case "address8": { const a = parseAccount(value, "", f.from).bytes; return w.u8(a.length).bytes(a).finish(); }
+    case "address_list": { for (const a of splitList(value)) w.bytes(parseAccount(a).bytes); return w.finish(); }
     case "address_list8": {
       const items = splitList(value);
       if (items.length > 255) throw usage(`${f.from}: at most 255 entries`);
       w.u8(items.length);
-      for (const a of items) w.bytes(parseAddress(a).bytes);
+      for (const a of items) w.bytes(parseAccount(a).bytes);
       return w.finish();
     }
     case "split_list8": {
@@ -140,10 +187,10 @@ export function encodeField(f: FieldDef, params: Record<string, string>, ctx: Bo
       let total = 0;
       for (const it of items) {
         const eq = it.indexOf("=");
-        if (eq < 0) throw usage(`${f.from}: "${it}" is not ADDRESS=PERCENT`);
-        const bp = percentToBasisPoints(it.slice(eq + 1).trim(), f.from);
+        if (eq < 0) throw usage(`${f.from}: ${shown(it)} is not ADDRESS=PERCENT`);
+        const bp = percentToBasisPoints(stripOf(it.slice(eq + 1), " \t"), f.from);
         total += bp;
-        const a = parseAddress(it.slice(0, eq).trim()).bytes;
+        const a = parseAccount(stripOf(it.slice(0, eq), " \t")).bytes;
         w.u8(a.length).bytes(a).u16(bp);
       }
       if (total > SPLIT_POLICY_SCALE) throw usage(`${f.from}: shares add up to more than 100%`);

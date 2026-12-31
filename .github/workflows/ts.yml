@@ -4,9 +4,9 @@ name: ts
 
 on:
   push:
-    paths: ["ts/**", "js/**", "spec/**", ".github/workflows/ts.yml"]
+    paths: ["ts/**", "js/**", "spec/**", "scripts/**", ".github/workflows/ts.yml"]
   pull_request:
-    paths: ["ts/**", "js/**", "spec/**", ".github/workflows/ts.yml"]
+    paths: ["ts/**", "js/**", "spec/**", "scripts/**", ".github/workflows/ts.yml"]
 
 jobs:
   test:
@@ -25,5 +25,9 @@ jobs:
         run: cd ts && node scripts/gen-commands.mjs && git diff --exit-code -- src/generated
       - name: Build and run every vector
         run: cd ts && npm test
+      - name: Typed node keys against a stand-in node
+        run: python3 scripts/check-node-key-cli.py node ts/dist/cli.js
+      - name: Every command against a stand-in node
+        run: python3 scripts/check-commands-cli.py node ts/dist/cli.js
       - name: The browser bundle is current and loads
         run: cd ts && npm run bundle && git diff --exit-code -- ../js/zbc.js && node ../js/test.cjs

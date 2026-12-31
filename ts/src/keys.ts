@@ -6,6 +6,7 @@ import { hmacSha512, pbkdf2Sha512, sha256 } from "./crypto/sha2.js";
 import { encodeZbcAddress, typedAddress, AccountType } from "./address.js";
 import { bytesToHex, concat, hexToBytes, isHex, utf8 } from "./util/bytes.js";
 import { BIP39_WORDS } from "./util/bip39-words.js";
+import { words as wordsOf } from "./util/text.js";
 
 export interface KeyPair {
   /** The 32-byte seed (what the tools call the private key). */
@@ -17,6 +18,8 @@ export interface KeyPair {
   nodeAddress: string;
   /** 36-byte typed account address: 00000000 ‖ public key. */
   accountBytes: Uint8Array;
+  /** The transaction signature over a signing digest, where it is not the plain Ed25519 one (node-key.ts). */
+  signDigest?: (digest: Uint8Array) => Uint8Array;
 }
 
 export function keyPairFromSeed(seed: Uint8Array | string): KeyPair {
@@ -42,7 +45,7 @@ export function randomSeed(): Uint8Array {
 // ---- BIP-39 and SLIP-10 -----------------------------------------------------------------------
 /** True for 12, 15, 18, 21 or 24 words of the English list with a valid checksum. */
 export function validateMnemonic(mnemonic: string): boolean {
-  const words = mnemonic.trim().split(/\s+/);
+  const words = wordsOf(mnemonic);
   if (![12, 15, 18, 21, 24].includes(words.length)) return false;
   let bits = "";
   for (const w of words) {
@@ -77,7 +80,7 @@ export function generateMnemonic(words: 12 | 15 | 18 | 21 | 24 = 24): string {
 
 /** BIP-39 seed: PBKDF2-HMAC-SHA512(mnemonic, "mnemonic" + passphrase, 2048, 64). */
 export function mnemonicToSeed(mnemonic: string, passphrase = ""): Uint8Array {
-  return pbkdf2Sha512(utf8(mnemonic.trim().split(/\s+/).join(" ")), utf8("mnemonic" + passphrase), 2048, 64);
+  return pbkdf2Sha512(utf8(wordsOf(mnemonic).join(" ")), utf8("mnemonic" + passphrase), 2048, 64);
 }
 
 /** SLIP-10 for Ed25519 along a hardened-only path such as m/44'/883'/0'. Returns the 32-byte key. */

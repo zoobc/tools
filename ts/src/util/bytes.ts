@@ -25,7 +25,9 @@ export function bytesToHex(b: Uint8Array): string {
   return s;
 }
 
+/** The UTF-8 bytes of a text. Half of a surrogate pair is no text and has none: it is an error, never signed as U+FFFD. */
 export function utf8(s: string): Uint8Array {
+  if (/\p{Surrogate}/u.test(s)) throw new Error("a text holds half of a surrogate pair: it has no UTF-8 form");
   return new TextEncoder().encode(s);
 }
 
@@ -33,7 +35,10 @@ export function fromUtf8(b: Uint8Array): string {
   return new TextDecoder().decode(b);
 }
 
-export function concat(...parts: Uint8Array[]): Uint8Array {
+export const concat = (...parts: Uint8Array[]): Uint8Array => joined(parts);
+
+/** The parts one after the other, of any number: a call with too many arguments ends in an error of the language. */
+function joined(parts: readonly Uint8Array[]): Uint8Array {
   let n = 0;
   for (const p of parts) n += p.length;
   const out = new Uint8Array(n);
@@ -49,13 +54,20 @@ export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
   return d === 0;
 }
 
-/** Little-endian writers, appending to a growable buffer. */
+/** A number that has no place in the bytes it is written to is an error: a length cut to its last bytes puts what follows it behind the body. */
+function fits(v: number, most: number): number {
+  if (!Number.isInteger(v) || v < 0 || v > most) throw new RangeError(`${v} does not fit an unsigned number of ${most === 0xff ? 1 : most === 0xffff ? 2 : 4} bytes`);
+  return v;
+}
+
+/** Little-endian writers, appending to a growable buffer. A value outside the width it is written in throws a RangeError: it is never cut. */
 export class ByteWriter {
   private parts: Uint8Array[] = [];
   bytes(b: Uint8Array): this { this.parts.push(b); return this; }
-  u8(v: number): this { this.parts.push(new Uint8Array([v & 0xff])); return this; }
-  u16(v: number): this { this.parts.push(new Uint8Array([v & 0xff, (v >>> 8) & 0xff])); return this; }
+  u8(v: number): this { this.parts.push(new Uint8Array([fits(v, 0xff)])); return this; }
+  u16(v: number): this { fits(v, 0xffff); this.parts.push(new Uint8Array([v & 0xff, (v >>> 8) & 0xff])); return this; }
   u32(v: number): this {
+    fits(v, 0xffffffff);
     const b = new Uint8Array(4);
     new DataView(b.buffer).setUint32(0, v >>> 0, true);
     this.parts.push(b);
@@ -63,12 +75,13 @@ export class ByteWriter {
   }
   /** int64 or uint64 as 8 little-endian bytes (two's complement for negatives). */
   i64(v: bigint | number): this {
-    const b = new Uint8Array(8);
-    new DataView(b.buffer).setBigUint64(0, BigInt.asUintN(64, BigInt(v)), true);
+    const b = new Uint8Array(8), n = BigInt(v);
+    if (n < -(1n << 63n) || n >= 1n << 64n) throw new RangeError(`${n} does not fit a number of 8 bytes`);
+    new DataView(b.buffer).setBigUint64(0, BigInt.asUintN(64, n), true);
     this.parts.push(b);
     return this;
   }
-  finish(): Uint8Array { return concat(...this.parts); }
+  finish(): Uint8Array { return joined(this.parts); }
 }
 
 export function readU32LE(b: Uint8Array, off: number): number {

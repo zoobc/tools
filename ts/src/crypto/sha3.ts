@@ -33,13 +33,12 @@ function keccakF(s: bigint[]): void {
   }
 }
 
-/** SHA3-256 of the message: rate 136 bytes, domain byte 0x06. */
-export function sha3_256(msg: Uint8Array): Uint8Array {
+function sponge(msg: Uint8Array, domain: number): Uint8Array {
   const rate = 136;
   const s = new Array<bigint>(25).fill(0n);
   const padded = new Uint8Array(Math.ceil((msg.length + 1) / rate) * rate);
   padded.set(msg);
-  padded[msg.length] ^= 0x06;
+  padded[msg.length] ^= domain;
   padded[padded.length - 1] ^= 0x80;
   for (let off = 0; off < padded.length; off += rate) {
     for (let i = 0; i < rate / 8; i++) {
@@ -56,3 +55,9 @@ export function sha3_256(msg: Uint8Array): Uint8Array {
   }
   return out;
 }
+
+/** SHA3-256 of the message: rate 136 bytes, domain byte 0x06. */
+export function sha3_256(msg: Uint8Array): Uint8Array { return sponge(msg, 0x06); }
+
+/** Keccak-256, the hash Ethereum uses: the same permutation with the padding byte 0x01. It is not SHA3-256. */
+export function keccak256(msg: Uint8Array): Uint8Array { return sponge(msg, 0x01); }

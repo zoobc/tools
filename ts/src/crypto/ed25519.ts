@@ -29,6 +29,7 @@ function recoverX(y: bigint, sign: bigint): bigint {
   let x = pow(u * inv(v), (P + 3n) / 8n);
   if (mod(v * x * x - u) !== 0n) x = x * I % P;
   if (mod(v * x * x - u) !== 0n) throw new Error("not a point on the curve");
+  if (x === 0n && sign === 1n) throw new Error("non-canonical point");   // before the negation, which would make it P: x = 0 has no negative (y = 1 and y = p - 1)
   if ((x & 1n) !== sign) x = P - x;
   return x;
 }
@@ -63,6 +64,8 @@ function encode(p: Pt): Uint8Array {
   for (let i = 0; i < 32; i++) { out[i] = Number(v & 0xffn); v >>= 8n; }
   return out;
 }
+/** The point these 32 bytes encode; throws when they are no canonical encoding of a point (y of 2^255 - 19 or more, x = 0 with the sign bit set). */
+export function decodePoint(b: Uint8Array): [bigint, bigint, bigint, bigint] { return decode(b); }
 function decode(b: Uint8Array): Pt {
   if (b.length !== 32) throw new Error("point must be 32 bytes");
   let y = 0n;
@@ -70,7 +73,6 @@ function decode(b: Uint8Array): Pt {
   const sign = y >> 255n; y &= (1n << 255n) - 1n;
   if (y >= P) throw new Error("non-canonical point");
   const x = recoverX(y, sign);
-  if (x === 0n && sign === 1n) throw new Error("non-canonical point");
   return [x, y, 1n, x * y % P];
 }
 function leToBig(b: Uint8Array): bigint { let v = 0n; for (let i = b.length - 1; i >= 0; i--) v = (v << 8n) | BigInt(b[i]); return v; }
@@ -100,10 +102,40 @@ export function sign(msg: Uint8Array, seed: Uint8Array): Uint8Array {
   return concat(R, bigToLe(S, 32));
 }
 
-/** True when `sig` is a valid signature of `msg` by `publicKey`. Never throws. */
+/**
+ * The points of small order as they may stand in a key or a signature (signing.md 1a): ten encodings, because the comparison
+ * leaves the sign bit, the top bit of the last byte, out. A public key or an R among them is refused, as libsodium and so the
+ * node do: with such a key one signature holds for every message.
+ */
+export const SMALL_ORDER: readonly string[] = [
+  "0100000000000000000000000000000000000000000000000000000000000000",
+  "0100000000000000000000000000000000000000000000000000000000000080",
+  "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+  "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "0000000000000000000000000000000000000000000000000000000000000000",
+  "0000000000000000000000000000000000000000000000000000000000000080",
+  "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+  "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+  "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+  "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+];
+const HEXD = "0123456789abcdef";
+function maskedHex(point: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < 32; i++) { const b = i === 31 ? point[i] & 0x7f : point[i]; s += HEXD[b >> 4] + HEXD[b & 15]; }
+  return s;
+}
+const SMALL_ORDER_MASKED = new Set(SMALL_ORDER.map((h) => h.slice(0, 62) + HEXD[parseInt(h[62], 16) & 7] + h[63]));
+
+/** Whether these 32 bytes are a point of small order, compared with the sign bit (the top bit of the last byte) left out. */
+export function hasSmallOrder(point: Uint8Array): boolean {
+  return point.length === 32 && SMALL_ORDER_MASKED.has(maskedHex(point));
+}
+
+/** True when `sig` is a valid signature of `msg` by `publicKey`. Never throws. Refuses what libsodium, and so the node, refuse. */
 export function verify(msg: Uint8Array, sig: Uint8Array, publicKey: Uint8Array): boolean {
   try {
-    if (sig.length !== 64 || publicKey.length !== 32) return false;
+    if (sig.length !== 64 || publicKey.length !== 32 || hasSmallOrder(publicKey) || hasSmallOrder(sig.subarray(0, 32))) return false;
     const A = decode(publicKey);
     const R = decode(sig.slice(0, 32));
     const S = leToBig(sig.slice(32));
