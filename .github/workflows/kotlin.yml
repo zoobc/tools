@@ -4,9 +4,9 @@ name: kotlin
 
 on:
   push:
-    paths: ["kotlin/**", "spec/**", ".github/workflows/kotlin.yml"]
+    paths: ["kotlin/**", "spec/**", "scripts/**", ".github/workflows/kotlin.yml"]
   pull_request:
-    paths: ["kotlin/**", "spec/**", ".github/workflows/kotlin.yml"]
+    paths: ["kotlin/**", "spec/**", "scripts/**", ".github/workflows/kotlin.yml"]
 
 jobs:
   test:
@@ -25,3 +25,7 @@ jobs:
           gradle-version: "9.7.1"
       - name: Every vector through the library and the CLI, then the distribution
         run: cd kotlin && gradle --no-daemon test installDist && build/install/zbc-cli/bin/zbc-cli list | head -1
+      - name: Typed node keys against a stand-in node
+        run: python3 scripts/check-node-key-cli.py kotlin/build/install/zbc-cli/bin/zbc-cli
+      - name: Every command against a stand-in node
+        run: python3 scripts/check-commands-cli.py kotlin/build/install/zbc-cli/bin/zbc-cli

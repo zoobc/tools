@@ -25,6 +25,8 @@ object Ed25519 {
         var x = u.multiply(v.modInverse(P)).modPow((P + BigInteger.valueOf(3)).divide(BigInteger.valueOf(8)), P)
         if (v.multiply(x).multiply(x).subtract(u).mod(P) != BigInteger.ZERO) x = x.multiply(I).mod(P)
         if (v.multiply(x).multiply(x).subtract(u).mod(P) != BigInteger.ZERO) throw IllegalArgumentException("not a point on the curve")
+        // before the negation, which would make it P: x = 0 has no negative (y = 1 and y = p - 1)
+        if (x.signum() == 0 && sign == 1) throw IllegalArgumentException("non-canonical point")
         if (x.testBit(0) != (sign == 1)) x = P - x
         return x
     }
@@ -60,6 +62,9 @@ object Ed25519 {
         return toLe(v, 32)
     }
 
+    /** The point of 32 bytes; refuses y of 2^255 - 19 or more (no canonical encoding) and x = 0 with the sign bit set. */
+    internal fun decodePoint(b: ByteArray) { decode(b) }
+
     private fun decode(b: ByteArray): Pt {
         require(b.size == 32) { "point must be 32 bytes" }
         val raw = fromLe(b)
@@ -67,7 +72,6 @@ object Ed25519 {
         val y = raw.clearBit(255)
         if (y >= P) throw IllegalArgumentException("non-canonical point")
         val x = recoverX(y, sign)
-        if (x == BigInteger.ZERO && sign == 1) throw IllegalArgumentException("non-canonical point")
         return Pt(x, y, BigInteger.ONE, x.multiply(y).mod(P))
     }
 
@@ -105,9 +109,31 @@ object Ed25519 {
         return bigR + toLe((r + k.multiply(a)).mod(L), 32)
     }
 
-    /** True when [signature] is a valid signature of [message] by [pub]. Never throws. */
+    /**
+     * The points of small order as they may stand in a key or a signature (signing.md 1a): ten encodings, because the
+     * comparison leaves the sign bit, the top bit of the last byte, out. A public key or an R among them is refused, as
+     * libsodium and so the node do: with such a key one signature holds for every message.
+     */
+    @JvmField val SMALL_ORDER: List<ByteArray> = listOf(
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000080",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000080",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa").map { Encoding.hexToBytes(it) }
+    private fun masked(p: ByteArray): String = Encoding.bytesToHex(p.copyOf().also { it[31] = (it[31].toInt() and 0x7f).toByte() })
+    private val SMALL_ORDER_MASKED: Set<String> = SMALL_ORDER.map { masked(it) }.toSet()
+
+    /** Whether these 32 bytes are a point of small order, compared with the sign bit (the top bit of the last byte) left out. */
+    @JvmStatic fun hasSmallOrder(point: ByteArray): Boolean = point.size == 32 && masked(point) in SMALL_ORDER_MASKED
+
+    /** True when [signature] is a valid signature of [message] by [pub]. Never throws. Refuses what libsodium refuses. */
     fun verify(message: ByteArray, signature: ByteArray, pub: ByteArray): Boolean = try {
-        if (signature.size != 64 || pub.size != 32) false else {
+        if (signature.size != 64 || pub.size != 32 || hasSmallOrder(pub) || hasSmallOrder(signature.copyOf(32))) false else {
             val a = decode(pub)
             val bigR = decode(signature.copyOf(32))
             val s = fromLe(signature.copyOfRange(32, 64))

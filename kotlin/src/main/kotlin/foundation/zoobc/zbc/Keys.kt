@@ -8,17 +8,19 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /** A 32-byte seed with its public key (spec/signing.md section 1). */
-class KeyPair(seed: ByteArray) {
+open class KeyPair(seed: ByteArray) {
     val seed: ByteArray = seed.copyOf()
     val publicKey: ByteArray = Ed25519.publicKey(seed)
     /** The ZBC_ form of the public key. */
-    val address: String get() = Address.encode(publicKey, "ZBC")
+    open val address: String get() = Address.encode(publicKey, "ZBC")
     /** The ZNK_ form of the same key. */
-    val nodeAddress: String get() = Address.encode(publicKey, "ZNK")
+    open val nodeAddress: String get() = Address.encode(publicKey, "ZNK")
     /** 36-byte typed account address: 00000000 || public key. */
-    val accountBytes: ByteArray get() = Address.typed(AccountType.ZOOBC, publicKey)
+    open val accountBytes: ByteArray get() = Address.typed(AccountType.ZOOBC, publicKey)
     /** Detached Ed25519 signature (64 bytes). */
     fun sign(message: ByteArray): ByteArray = Ed25519.sign(message, seed)
+    /** The transaction signature over a signing digest. */
+    open fun signDigest(digest: ByteArray): ByteArray = sign(digest)
 
     init { require(seed.size == 32) { "Private key must be 64 hex characters (32 bytes)" } }
 

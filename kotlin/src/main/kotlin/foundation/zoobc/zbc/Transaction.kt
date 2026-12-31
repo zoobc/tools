@@ -7,22 +7,36 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** Escrow terms of a transfer (the --escrow-* options); [timeout] is an absolute Unix time in seconds. */
-data class Escrow(val approver: String, val commission: Long = 0, val timeout: Long = 0, val instruction: String = "") {
+/**
+ * Escrow terms of a transfer (the --escrow-* options); [timeout] is an absolute Unix time in seconds. [approverBytes]: the
+ * approver as typed bytes, instead of [approver]. [escrowRequestId]: the EscrowRequest this escrow funds (signing.md 3); 0 = none.
+ */
+data class Escrow @JvmOverloads constructor(val approver: String, val commission: Long = 0, val timeout: Long = 0, val instruction: String = "",
+                                            val approverBytes: ByteArray = ByteArray(0), val escrowRequestId: Long = 0) {
+    /** The approver's typed account. [NodeAccountError] for a node's name. */
+    fun approverAccount(): ByteArray = if (approverBytes.isNotEmpty()) approverBytes else Address.parseAccount(approver, "", "approver").bytes
+
     /** The escrow block of the envelope (spec/signing.md section 3). */
     fun toBytes(): ByteArray {
         val ins = instruction.toByteArray()
-        return Address.parse(approver).bytes + Bytes.le64(commission) + Bytes.le64(timeout) + Bytes.le32(ins.size) + ins + byteArrayOf(0)
+        val request = if (escrowRequestId != 0L) byteArrayOf(1) + Bytes.le32(0) + Bytes.le64(escrowRequestId) else byteArrayOf(0)
+        return approverAccount() + Bytes.le64(commission) + Bytes.le64(timeout) + Bytes.le32(ins.size) + ins + request
     }
     fun toPayload(): JsonObject = buildJsonObject {
-        put("approver_address", Encoding.bytesToHex(Address.parse(approver).bytes)); put("commission", commission); put("timeout", timeout)
+        put("approver_address", Encoding.bytesToHex(approverAccount())); put("commission", commission); put("timeout", timeout)
         if (instruction.isNotEmpty()) put("instruction", instruction)
+        if (escrowRequestId != 0L) { put("multi_party", true); put("escrow_request_id", escrowRequestId.toString()) }
     }
 }
 
 /** Which chain a signature is for: version 2 with its genesis hash, or 1 (legacy). */
-data class SigningContext(val version: Int, val genesisHash: ByteArray = ByteArray(0)) {
+data class SigningContext @JvmOverloads constructor(val version: Int, val genesisHash: ByteArray = ByteArray(0),
+                                                     /** What node/info said of the chain's node keys (NodeKeys.typedNodeKeys); null = nothing. */
+                                                     val typedNodeKeys: Boolean? = null) {
     companion object {
+        /** The chain of a 32-byte genesis hash. */
+        @JvmStatic fun of(genesis: ByteArray): SigningContext { require(genesis.size == 32) { "genesis hash must be 32 bytes" }; return SigningContext(2, genesis) }
+
         /** Reads --genesis: 64 hex, or "v1"/"legacy". */
         @JvmStatic fun of(genesis: String): SigningContext {
             if (genesis == "v1" || genesis == "legacy") return SigningContext(1)
@@ -60,18 +74,23 @@ object Transaction {
     /** The int64 id: the first 8 bytes of the hash, little-endian, signed. */
     @JvmStatic fun id(hash: ByteArray): Long = Bytes.readLe64(hash, 0)
 
-    /** Build, sign and hash a transaction for the chain of [ctx]. */
+    /**
+     * Build, sign and hash a transaction for the chain of [ctx]; [recipient] is typed bytes or empty.
+     * [NodeAccountError], before anything is signed, when the recipient or the escrow approver is a node's own account.
+     */
     @JvmStatic @JvmOverloads
     fun sign(type: Int, timestamp: Long, sender: KeyPair, recipient: ByteArray, fee: Long, body: ByteArray, ctx: SigningContext,
              escrow: Escrow? = null, message: ByteArray = ByteArray(0), version: Int = 1): SignedTransaction {
+        if (Address.isNodeAccount(recipient)) throw NodeAccountError(Address.NODE_RECEIVES_NOTHING)
+        if (escrow != null && Address.isNodeAccount(escrow.approverAccount())) throw NodeAccountError(Address.NODE_APPROVES_NO_ESCROW)
         val unsigned = unsignedBytes(type, timestamp, sender.accountBytes, recipient, fee, body, escrow, message, version)
         val digest = signingDigest(unsigned, ctx)
-        val signature = sender.sign(digest)
+        val signature = sender.signDigest(digest)
         val full = unsigned + signature
         // 0.6.0 (rule typed_accounts_only): sender and recipient go typed, as signed (the node refuses a bare 32-byte key).
         val recipientJson = if (recipient.isEmpty()) "" else Encoding.bytesToHex(recipient)
         val payload = buildJsonObject {
-            put("version", version); put("timestamp", timestamp); put("sender_account_address", Encoding.bytesToHex(ByteArray(4) + sender.publicKey))
+            put("version", version); put("timestamp", timestamp); put("sender_account_address", Encoding.bytesToHex(sender.accountBytes))
             put("recipient_account_address", recipientJson); put("transaction_type", type); put("fee", fee)
             put("transaction_body_bytes", Encoding.bytesToHex(body)); put("signature", Encoding.bytesToHex(signature))
             if (message.isNotEmpty()) put("message_hex", Encoding.bytesToHex(message))

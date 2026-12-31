@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "foundation.zoobc"
-version = "0.2.2"
+version = "0.3.0"
 
 repositories { mavenCentral() }
 
@@ -26,11 +26,12 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 
 application { mainClass.set("foundation.zoobc.zbc.cli.MainKt"); applicationName = "zbc-cli" }
 
-// The transaction descriptions of ../spec/transactions ride in the jar as resources, so the
-// command table is the spec itself, not a copy kept by hand.
+// The transaction descriptions of ../spec/transactions and the commands that send nothing (../spec/helpers.json)
+// ride in the jar as resources, so the command table is the spec itself, not a copy kept by hand.
 val specTransactions = layout.buildDirectory.dir("generated-resources")
 val copySpec by tasks.registering(Copy::class) {
     from("../spec/transactions") { include("*.json"); into("zbc/transactions") }
+    from("../spec") { include("helpers.json"); into("zbc") }
     into(specTransactions)
 }
 sourceSets.main { resources.srcDir(copySpec) }   // the task itself, so every consumer (jar, sourcesJar) depends on it

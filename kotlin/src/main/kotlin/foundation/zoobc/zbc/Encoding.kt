@@ -109,6 +109,41 @@ object Encoding {
         val b = convertBits(data, 5, 8, false) ?: return null
         return hrp to b.map { it.toByte() }.toByteArray()
     }
+    /** Plain bech32 of an 8-bit payload (a Cardano address). */
+    fun bech32EncodePlain(hrp: String, data: ByteArray): String {
+        val d = convertBits(data.map { it.toInt() and 0xff }, 8, 5, true) ?: emptyList()
+        val pm = polymod(hrpExpand(hrp) + d + List(6) { 0 }) xor 1
+        return hrp + "1" + d.joinToString("") { CHARSET[it].toString() } + (0 until 6).joinToString("") { CHARSET[(pm shr (5 * (5 - it))) and 31].toString() }
+    }
+
+    private val KECCAK_RC = longArrayOf(0x0000000000000001L, 0x0000000000008082L, -0x7fffffffffff7f76L, -0x7fffffff7fff8000L, 0x000000000000808BL, 0x0000000080000001L,
+        -0x7fffffff7fff7f7fL, -0x7fffffffffff7ff7L, 0x000000000000008AL, 0x0000000000000088L, 0x0000000080008009L, 0x000000008000000AL,
+        0x000000008000808BL, -0x7fffffffffffff75L, -0x7fffffffffff7f77L, -0x7fffffffffff7ffdL, -0x7fffffffffff7ffeL, -0x7fffffffffffff80L,
+        0x000000000000800AL, -0x7fffffff7ffffff6L, -0x7fffffff7fff7f7fL, -0x7fffffffffff7f80L, 0x0000000080000001L, -0x7fffffff7fff7ff8L)
+    private val KECCAK_ROT = arrayOf(intArrayOf(0, 36, 3, 41, 18), intArrayOf(1, 44, 10, 45, 2), intArrayOf(62, 6, 43, 15, 61), intArrayOf(28, 55, 25, 21, 56), intArrayOf(27, 20, 39, 8, 14))
+
+    /** Keccak-256 as Ethereum uses it (padding byte 0x01, not SHA3's 0x06): the EIP-55 checksum of an address in mixed case. */
+    @JvmStatic fun keccak256(data: ByteArray): ByteArray {
+        val rate = 136
+        val msg = ByteArray((data.size / rate + 1) * rate)
+        System.arraycopy(data, 0, msg, 0, data.size)
+        msg[data.size] = (msg[data.size].toInt() or 0x01).toByte()
+        msg[msg.size - 1] = (msg[msg.size - 1].toInt() or 0x80).toByte()
+        val a = Array(5) { LongArray(5) }   // a[x][y]
+        for (off in msg.indices step rate) {
+            for (i in 0 until rate / 8) a[i % 5][i / 5] = a[i % 5][i / 5] xor Bytes.readLe64(msg, off + 8 * i)
+            for (rc in KECCAK_RC) {
+                val c = LongArray(5) { x -> a[x][0] xor a[x][1] xor a[x][2] xor a[x][3] xor a[x][4] }
+                for (x in 0 until 5) { val d = c[(x + 4) % 5] xor java.lang.Long.rotateLeft(c[(x + 1) % 5], 1); for (y in 0 until 5) a[x][y] = a[x][y] xor d }
+                val b = Array(5) { LongArray(5) }
+                for (x in 0 until 5) for (y in 0 until 5) b[y][(2 * x + 3 * y) % 5] = java.lang.Long.rotateLeft(a[x][y], KECCAK_ROT[x][y])
+                for (x in 0 until 5) for (y in 0 until 5) a[x][y] = b[x][y] xor (b[(x + 1) % 5][y].inv() and b[(x + 2) % 5][y])
+                a[0][0] = a[0][0] xor rc
+            }
+        }
+        return (0 until 4).fold(ByteArray(0)) { acc, i -> acc + Bytes.le64(a[i % 5][i / 5]) }
+    }
+
     /** Pair(prefix, 32-byte account id) of an SS58 address; checksum = BLAKE2b-512("SS58PRE" || body)[0..1]. */
     fun ss58Decode(s: String): Pair<Int, ByteArray>? {
         val raw = base58Decode(s) ?: return null
