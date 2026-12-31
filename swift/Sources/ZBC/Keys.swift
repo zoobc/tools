@@ -8,10 +8,13 @@ import Foundation
 public struct KeyPair {
     public let seed: [UInt8]
     public let publicKey: [UInt8]
+    /// The pair is a node on a chain with typed node keys (NodeKeys.keyPair): its account and signatures are the node's own.
+    let typedNode: Bool
 
-    public init(seed: [UInt8]) throws {
+    public init(seed: [UInt8]) throws { try self.init(seed: seed, typedNode: false) }
+    init(seed: [UInt8], typedNode: Bool) throws {
         guard seed.count == 32 else { throw Address.Invalid(message: "Private key must be 64 hex characters (32 bytes)") }
-        self.seed = seed; publicKey = Ed25519.publicKey(seed: seed)
+        self.seed = seed; publicKey = Ed25519.publicKey(seed: seed); self.typedNode = typedNode
     }
     public init(hex: String) throws {
         guard Enc.isHex(hex, 64), let s = Enc.unhex(hex) else { throw Address.Invalid(message: "Private key must be 64 hex characters (32 bytes)") }
@@ -19,14 +22,18 @@ public struct KeyPair {
     }
     public static func random() -> KeyPair { try! KeyPair(seed: Array(Curve25519.Signing.PrivateKey().rawRepresentation)) }
 
-    /// The ZBC_ form of the public key.
-    public var address: String { Address.encode(publicKey, prefix: "ZBC")! }
-    /// The ZNK_ form of the same key.
-    public var nodeAddress: String { Address.encode(publicKey, prefix: "ZNK")! }
-    /// 36-byte typed account address: 00000000 || public key.
-    public var accountBytes: [UInt8] { Address.typed(AccountType.zoobc, publicKey) }
+    /// The typed key of a pair made by NodeKeys.keyPair; nil for an ordinary key pair.
+    public var nodeKey: NodeKey? { typedNode ? try! NodeKey(typed: [NodeKey.ed25519] + publicKey) : nil }
+    /// The ZBC_ form of the public key; for a node's typed key, its name.
+    public var address: String { nodeKey?.name ?? Address.encode(publicKey, prefix: "ZBC")! }
+    /// The ZNK_ form of the same key; for a node's typed key, its name.
+    public var nodeAddress: String { nodeKey?.name ?? Address.encode(publicKey, prefix: "ZNK")! }
+    /// 36-byte typed account address: 00000000 || public key; for a node's typed key, the node's own account.
+    public var accountBytes: [UInt8] { nodeKey?.accountBytes ?? Address.typed(AccountType.zoobc, publicKey) }
     /// Detached Ed25519 signature (64 bytes), deterministic (RFC 8032) on every platform.
     public func sign(_ message: [UInt8]) -> [UInt8] { Ed25519.sign(message, seed: seed) }
+    /// The transaction signature over a signing digest: 64 bytes, or a node's typed signature (65).
+    public func signDigest(_ digest: [UInt8]) -> [UInt8] { typedNode ? NodeKeys.sign(domain: NodeKeys.dutyDomain, digest, self) : sign(digest) }
 }
 
 /// BIP-39 mnemonics and SLIP-10 derivation along m/44'/883'/index'.

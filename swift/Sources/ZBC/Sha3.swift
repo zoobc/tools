@@ -33,9 +33,16 @@ public enum SHA3 {
     public static func hash256(_ parts: [UInt8]...) -> [UInt8] {
         var msg: [UInt8] = []
         for p in parts { msg.append(contentsOf: p) }
+        return sponge(msg, 0x06)
+    }
+
+    /// Keccak-256 as Ethereum uses it (the padding byte is 0x01, not SHA3's 0x06): the EIP-55 checksum of an address.
+    public static func keccak256(_ msg: [UInt8]) -> [UInt8] { sponge(msg, 0x01) }
+
+    private static func sponge(_ msg: [UInt8], _ pad: UInt8) -> [UInt8] {
         let rate = 136
         var padded = msg
-        padded.append(0x06)
+        padded.append(pad)
         while padded.count % rate != 0 { padded.append(0) }
         padded[padded.count - 1] |= 0x80
         var s = [UInt64](repeating: 0, count: 25)

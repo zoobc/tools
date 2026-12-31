@@ -9,24 +9,35 @@ public struct Escrow: Equatable {
     public var commission: Int64
     public var timeout: Int64
     public var instruction: String
-    public init(approver: String, commission: Int64 = 0, timeout: Int64 = 0, instruction: String = "") {
+    /// The approver as typed bytes, instead of `approver`.
+    public var approverBytes: [UInt8]
+    /// The EscrowRequest this escrow funds (spec/signing.md 3); 0 = none.
+    public var escrowRequestId: Int64
+    public init(approver: String, commission: Int64 = 0, timeout: Int64 = 0, instruction: String = "", approverBytes: [UInt8] = [], escrowRequestId: Int64 = 0) {
         self.approver = approver; self.commission = commission; self.timeout = timeout; self.instruction = instruction
+        self.approverBytes = approverBytes; self.escrowRequestId = escrowRequestId
     }
-    /// The escrow block of the envelope (spec/signing.md section 3).
+    /// The approver's typed account. Throws `Address.Invalid` (with `node` set for a node's name).
+    public func approverAccount() throws -> [UInt8] {
+        approverBytes.isEmpty ? try Address.parseAccount(approver, role: "approver").bytes : approverBytes
+    }
+    /// The escrow block of the envelope (spec/signing.md section 3): it ends 00, or 01 || 00000000 || the request's id for an
+    /// escrow that funds a request.
     public func bytes() throws -> [UInt8] {
         let ins = Array(instruction.utf8)
-        var out = try Address.parse(approver).bytes
+        var out = try approverAccount()
         out += LE.i64(commission)
         out += LE.i64(timeout)
         out += LE.u32(UInt32(ins.count))
         out += ins
-        out.append(0)
+        if escrowRequestId != 0 { out.append(1); out += LE.u32(0); out += LE.i64(escrowRequestId) } else { out.append(0) }
         return out
     }
     /// The escrow object of the submit payload.
-    public func payload() throws -> [String: Any] {
-        var m: [String: Any] = ["approver_address": Enc.hex(try Address.parse(approver).bytes), "commission": commission, "timeout": timeout]
-        if !instruction.isEmpty { m["instruction"] = instruction }
+    public func payload() throws -> [(String, Any)] {
+        var m: [(String, Any)] = [("approver_address", Enc.hex(try approverAccount())), ("commission", commission), ("timeout", timeout)]
+        if !instruction.isEmpty { m.append(("instruction", instruction)) }
+        if escrowRequestId != 0 { m.append(("multi_party", true)); m.append(("escrow_request_id", String(escrowRequestId))) }
         return m
     }
 }
@@ -35,7 +46,9 @@ public struct Escrow: Equatable {
 public struct SigningContext: Equatable {
     public let version: Int
     public let genesisHash: [UInt8]
-    public init(version: Int, genesisHash: [UInt8] = []) { self.version = version; self.genesisHash = genesisHash }
+    /// What node/info said of the chain's node keys (NodeKeys.typedNodeKeys); nil = nothing.
+    public let typedNodeKeys: Bool?
+    public init(version: Int, genesisHash: [UInt8] = [], typedNodeKeys: Bool? = nil) { self.version = version; self.genesisHash = genesisHash; self.typedNodeKeys = typedNodeKeys }
     /// Reads --genesis: 64 hex, or "v1"/"legacy".
     public static func of(_ genesis: String) throws -> SigningContext {
         if genesis == "v1" || genesis == "legacy" { return SigningContext(version: 1) }
@@ -50,7 +63,8 @@ public struct SignedTransaction {
     /// The JSON object POST /api/v1/transactions takes (spec/api.md section 2), key order as the reference prints it.
     public let payload: [(String, Any)]
     public let signingVersion: Int, genesisHash: [UInt8]
-    public var payloadDictionary: [String: Any] { Dictionary(uniqueKeysWithValues: payload) }
+    /// A field of the payload, or nil.
+    public func payloadField(_ name: String) -> Any? { payload.first(where: { $0.0 == name })?.1 }
 }
 
 /// The envelope, chain-bound digest, signature, hash and submit payload (spec/signing.md).
@@ -87,16 +101,19 @@ public enum Transaction {
     /// The int64 id: the first 8 bytes of the hash, little-endian, signed.
     public static func id(_ hash: [UInt8]) -> Int64 { LE.readI64(hash, 0) }
 
-    /// Build, sign and hash a transaction for the chain of `ctx`.
+    /// Build, sign and hash a transaction for the chain of `ctx`; `recipient` is typed bytes or empty. Throws `Address.Invalid`
+    /// with `node` set, before anything is signed, when the recipient or the escrow approver is a node's own account (type 17).
     public static func sign(type: UInt32, timestamp: Int64, sender: KeyPair, recipient: [UInt8], fee: Int64, body: [UInt8], ctx: SigningContext,
                             escrow: Escrow? = nil, message: [UInt8] = [], version: UInt8 = 1) throws -> SignedTransaction {
+        if Address.isNodeAccount(recipient) { throw Address.Invalid(message: Address.nodeReceivesNothing, node: true) }
+        if let e = escrow, Address.isNodeAccount(try e.approverAccount()) { throw Address.Invalid(message: Address.nodeApprovesNoEscrow, node: true) }
         let unsigned = try unsignedBytes(type: type, timestamp: timestamp, sender: sender.accountBytes, recipient: recipient, fee: fee, body: body, escrow: escrow, message: message, version: version)
         let digest = signingDigest(unsigned, ctx)
-        let signature = sender.sign(digest)
+        let signature = sender.signDigest(digest)
         let full = unsigned + signature
         // 0.6.0 (rule typed_accounts_only): sender and recipient go typed, as signed (the node refuses a bare 32-byte key).
         let recipientJson = recipient.isEmpty ? "" : Enc.hex(recipient)
-        var payload: [(String, Any)] = [("version", Int(version)), ("timestamp", timestamp), ("sender_account_address", Enc.hex([0, 0, 0, 0] + sender.publicKey)),
+        var payload: [(String, Any)] = [("version", Int(version)), ("timestamp", timestamp), ("sender_account_address", Enc.hex(sender.accountBytes)),
             ("recipient_account_address", recipientJson), ("transaction_type", Int(type)), ("fee", fee), ("transaction_body_bytes", Enc.hex(body)), ("signature", Enc.hex(signature))]
         if !message.isEmpty { payload.append(("message_hex", Enc.hex(message))) }
         if let e = escrow { payload.append(("escrow", try e.payload())) }

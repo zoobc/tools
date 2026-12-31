@@ -22,6 +22,8 @@ public enum Enc {
         func v(_ c: UInt8) -> UInt8 { c <= 57 ? c - 48 : (c <= 70 ? c - 55 : c - 87) }
         return stride(from: 0, to: u.count, by: 2).map { v(u[$0]) << 4 | v(u[$0 + 1]) }
     }
+    /// The bytes as a text, or nil when they are no UTF-8: never one with other characters in it.
+    public static func text(_ b: [UInt8]) -> String? { let s = String(decoding: b, as: UTF8.self); return s.utf8.elementsEqual(b) ? s : nil }
     public static func sha256(_ b: [UInt8]) -> [UInt8] { Array(Crypto.SHA256.hash(data: b)) }
 
     public static func base32Encode(_ data: [UInt8]) -> String {
@@ -122,6 +124,14 @@ public enum Enc {
         guard let raw = bech32DecodeRaw(s), raw.2 == "bech32", let b = convertBits(raw.1, 5, 8, false) else { return nil }
         return (raw.0, b)
     }
+    /// Plain bech32 of an 8-bit payload.
+    public static func bech32EncodePlain(_ hrp: String, _ data: [UInt8]) -> String {
+        let d = convertBits(data, 8, 5, true) ?? []
+        let pm = polymod(hrpExpand(hrp) + d.map { UInt32($0) } + [0, 0, 0, 0, 0, 0]) ^ 1
+        var out = Array(hrp.utf8) + [UInt8(ascii: "1")] + d.map { charset[Int($0)] }
+        for i in 0..<6 { out.append(charset[Int((pm >> UInt32(5 * (5 - i))) & 31)]) }
+        return String(decoding: out, as: UTF8.self)
+    }
     /// (prefix, 32-byte account id) of an SS58 address; checksum = BLAKE2b-512("SS58PRE" || body)[0..1].
     public static func ss58Decode(_ s: String) -> (Int, [UInt8])? {
         guard let raw = base58Decode(s), let r0 = raw.first else { return nil }
@@ -144,4 +154,11 @@ public enum LE {
     public static func i32(_ v: Int32) -> [UInt8] { u32(UInt32(bitPattern: v)) }
     public static func i64(_ v: Int64) -> [UInt8] { let u = UInt64(bitPattern: v); return (0..<8).map { UInt8((u >> UInt64(8 * $0)) & 0xff) } }
     public static func readI64(_ b: [UInt8], _ off: Int) -> Int64 { var u: UInt64 = 0; for i in (0..<8).reversed() { u = (u << 8) | UInt64(b[off + i]) }; return Int64(bitPattern: u) }
+}
+
+extension String {
+    /// Without the blanks at both ends: the six of ASCII, the four separators below U+0020, and those of Unicode. Not CharacterSet's
+    /// whitespacesAndNewlines, which on Linux holds U+200B (zero width space) too: that is no blank, and nobody sees it.
+    var withoutBlanksAround: String { trimmingCharacters(in: String.blanks) }
+    private static let blanks = CharacterSet(charactersIn: "\u{9}\u{A}\u{B}\u{C}\u{D}\u{1C}\u{1D}\u{1E}\u{1F} \u{85}\u{A0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}")
 }

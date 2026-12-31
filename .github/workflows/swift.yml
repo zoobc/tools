@@ -4,9 +4,9 @@ name: swift
 
 on:
   push:
-    paths: ["swift/**", "spec/**", ".github/workflows/swift.yml"]
+    paths: ["swift/**", "spec/**", "scripts/**", ".github/workflows/swift.yml"]
   pull_request:
-    paths: ["swift/**", "spec/**", ".github/workflows/swift.yml"]
+    paths: ["swift/**", "spec/**", "scripts/**", ".github/workflows/swift.yml"]
 
 jobs:
   linux:
@@ -20,6 +20,12 @@ jobs:
         run: cd swift && swift test -c release
       - name: Release build runs
         run: cd swift && swift build -c release && .build/release/zbc-cli list | head -1
+      - name: Typed node keys against a stand-in node
+        run: |
+          command -v python3 || (apt-get update && apt-get install -y python3)
+          python3 scripts/check-node-key-cli.py swift/.build/release/zbc-cli
+      - name: Every command against a stand-in node
+        run: python3 scripts/check-commands-cli.py swift/.build/release/zbc-cli
   macos:
     runs-on: macos-latest
     steps:

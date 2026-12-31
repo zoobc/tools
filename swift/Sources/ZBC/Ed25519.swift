@@ -6,7 +6,7 @@ import Crypto
 /// Deterministic Ed25519 signing (RFC 8032) in pure Swift. CryptoKit's `Curve25519.Signing` randomises
 /// its signatures on Apple platforms, so a signature made there would never equal the one every
 /// other implementation (and the reference C++ tools) produce for the same bytes; the vectors need
-/// byte-equal signatures. Verification stays with CryptoKit / swift-crypto.
+/// byte-equal signatures. Verification is here too: what is refused (spec/signing.md 1a) must not depend on the platform's library.
 public enum Ed25519 {
     // ---- a small unsigned big integer on 32-bit limbs, little-endian ----------------------------
     struct Big: Comparable {
@@ -143,6 +143,7 @@ public enum Ed25519 {
         var x = fpow(fmul(u, finv(v)), (p + Big(3)).shiftedRight(3))
         if fsub(fmul(v, fmul(x, x)), u) != Big([]) { x = fmul(x, sqrtM1) }
         if fsub(fmul(v, fmul(x, x)), u) != Big([]) { return nil }
+        if x.isZero && sign { return nil }   // before the negation, which would make it p: x = 0 has no negative (y = 1 and y = p - 1)
         if x.isOdd != sign { x = fsub(p, x) }
         return x
     }
@@ -205,9 +206,48 @@ public enum Ed25519 {
         return bigR + s.leBytes(32)
     }
 
-    /// True when `signature` is a valid signature of `message` by `publicKey`. Never throws.
+    /// The points of small order as they may stand in a key or a signature (spec/signing.md 1a): ten encodings, because the
+    /// comparison leaves the sign bit, the top bit of the last byte, out. A public key or an R among them is refused, as libsodium
+    /// and so the node do: with such a key one signature holds for every message.
+    public static let smallOrder: [[UInt8]] = [
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000080",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000080",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa"].map { Enc.unhex($0)! }
+    private static let smallOrderMasked: Set<[UInt8]> = Set(smallOrder.map { Array($0[0..<31]) + [$0[31] & 0x7f] })
+
+    /// Whether these 32 bytes are a point of small order, compared with the sign bit (the top bit of the last byte) left out.
+    public static func hasSmallOrder(_ point: [UInt8]) -> Bool {
+        point.count == 32 && smallOrderMasked.contains(Array(point[0..<31]) + [point[31] & 0x7f])
+    }
+
+    /// A point from its 32 bytes, or nil: `y` of 2^255 - 19 or more is no canonical encoding, and x = 0 with the sign bit set is no point.
+    static func decode(_ b: [UInt8]) -> Pt? {
+        guard b.count == 32 else { return nil }
+        let sign = b[31] & 0x80 != 0
+        var yb = b; yb[31] &= 0x7f
+        let y = Big(le: yb)
+        guard y < p, let x = recoverX(y, sign: sign) else { return nil }
+        return Pt(x: x, y: y, z: Big(1), t: fmul(x, y))
+    }
+
+    /// True when `signature` is a valid signature of `message` by `publicKey`. Never throws. Refuses what libsodium refuses: a public
+    /// key or an R of small order, a key or an R that is no canonical encoding, S of the group order or more (spec/signing.md 1a).
+    /// In pure Swift, so that the same bytes are judged the same way on every platform.
     public static func verify(_ message: [UInt8], _ signature: [UInt8], _ publicKey: [UInt8]) -> Bool {
-        guard signature.count == 64, let pk = try? Curve25519.Signing.PublicKey(rawRepresentation: publicKey) else { return false }
-        return pk.isValidSignature(signature, for: message)
+        guard signature.count == 64, publicKey.count == 32 else { return false }
+        let r = Array(signature[0..<32])
+        if hasSmallOrder(publicKey) || hasSmallOrder(r) { return false }
+        guard let a = decode(publicKey), let bigR = decode(r) else { return false }
+        let s = Big(le: Array(signature[32..<64]))
+        guard s < L else { return false }
+        let k = Big(le: sha512(r, publicKey, message)).mod(L)
+        return encode(mul(base, s)) == encode(add(bigR, mul(a, k)))
     }
 }
