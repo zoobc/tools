@@ -24,7 +24,7 @@ jobs:
       - name: Every vector through the library and the CLI
         run: |
           cd perl && prove -l t > /tmp/prove.log 2>&1 && { cat /tmp/prove.log; exit 0; }
-          cat /tmp/prove.log; grep -E '^#|Failed|died' /tmp/prove.log | head -12 | sed 's/^/::error::/'; exit 1
+          cat /tmp/prove.log; grep -E '^ *#|died' /tmp/prove.log | grep -v '# Subtest' | head -9 | cut -c1-900 | sed 's/^/::error::/'; exit 1
       - name: The distribution builds, installs and zbc-cli runs
         run: cd perl && perl Makefile.PL && make && make install && zbc-cli list | head -1 && git status --porcelain --ignored=no
       - name: Typed node keys against a stand-in node

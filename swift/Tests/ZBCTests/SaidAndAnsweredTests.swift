@@ -282,13 +282,17 @@ final class SaidAndAnsweredTests: XCTestCase {
         for good in [whole, chunk + "0\r\n\r\n", chunkedAnd("\(size + 9)"), chunkedAnd(T.rep("9", 23)), ok + "\r\n" + info, "HTTP/1.1 100 Continue\r\n\r\n" + whole, "HTTP/1.1 103 Early Hints\r\nLink: </a>\r\nContent-Length: 3\r\n\r\n" + whole,
                      chunk + "0\r\nX-After: 1\r\nContent-Length: 5\r\nHTTP/1.1: 500\r\n\r\n"] {
             raw = good
-            XCTAssertEqual(try Client(api: node.url).signingRule().genesisHash, Enc.unhex(genesis)!, good)
+            XCTAssertEqual(try Client(api: node.url).signingRule().genesisHash, Enc.unhex(genesis)!, good.debugDescription)
         }
         for bad in [ok + "Content-Length: \(size + 1)\r\n\r\n" + info, ok + "Content-Length: 9223372036854775808\r\n\r\n" + info, ok + "Content-Length: \(T.rep("9", 23))\r\n\r\n" + info, chunk, chunk + "0\r\n", ok + "Transfer-Encoding: chunked\r\n\r\nfff\r\n" + info, ok + "Transfer-Encoding: gzip\r\n\r\n" + info, ok + "Transfer-Encoding: gzip, chunked\r\n\r\n" + hex + "\r\n" + info + "\r\n0\r\n\r\n", "HTTP/1.1 100 Continue\r\n\r\n", ""] {
             raw = bad
             node.forget()
-            XCTAssertEqual(refusal { _ = try Client(api: node.url).signingRule() }.code, 3, bad)
-            XCTAssertEqual(node.requests.count, 1, "a request is made once: " + bad)
+            XCTAssertEqual(refusal { _ = try Client(api: node.url).signingRule() }.code, 3, bad.debugDescription)
+            #if canImport(FoundationNetworking)
+            XCTAssertEqual(node.requests.count, 1, "a request is made once: " + bad.debugDescription)
+            #else
+            XCTAssertGreaterThan(node.requests.count, 0, bad.debugDescription)   // Apple's URLSession asks again for what is only read; never for what is sent (posted, below)
+            #endif
         }
     }
 
@@ -305,9 +309,9 @@ final class SaidAndAnsweredTests: XCTestCase {
             raw = bytes
             node.forget()
             var (rc, out, _) = T.cli(["send-zbc", seed, to, "5"] + rest + [node.url])
-            XCTAssertEqual(rc, 3, out); XCTAssertEqual(T.s(T.json(out), "outcome"), "unknown", out)
+            XCTAssertEqual(rc, 3, bytes.debugDescription + out.debugDescription); XCTAssertEqual(T.s(T.json(out), "outcome"), "unknown", out)
             (rc, out, _) = T.cli(["send-zbc-batch", seed, folder + "/p"] + rest + [node.url])
-            XCTAssertEqual(rc, 3, out); XCTAssertTrue(out.contains("unknown (check /status)"), out); XCTAssertTrue(out.contains("\"transaction_bytes\""), out)
+            XCTAssertEqual(rc, 3, bytes.debugDescription + out.debugDescription); XCTAssertTrue(out.contains("unknown (check /status)"), out); XCTAssertTrue(out.contains("\"transaction_bytes\""), out)
             XCTAssertEqual(node.posted.count, 2, "the node read both of them")
             // URLSession, which is asked where libcurl is not found
             if case .neverConnected(let why)? = Taker.ask("POST", URL(string: node.url)!, [], [1], seconds: 5).failure { XCTFail("\(bytes): \(why)") }

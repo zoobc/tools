@@ -329,6 +329,9 @@ struct Got {
         location = value("Location") ?? ""
         encoded = !["", "identity"].contains(small("Content-Encoding"))
         transfer = small("Transfer-Encoding")
+        #if !canImport(FoundationNetworking)
+        if transfer == "identity" { transfer = "chunked" }   // Apple's URLSession has put the chunks together, and calls the coding so
+        #endif
         // a chunked answer is as long as its chunks say; a length that 64 bits do not hold is owed all the same, and no answer is that long
         let named = transfer == "chunked" ? "" : small("Content-Length")
         length = !named.isEmpty && named.utf8.allSatisfy { (48...57).contains($0) } ? Int64(named) ?? Int64.max : nil
@@ -368,6 +371,10 @@ final class Taker: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private func locked<T>(_ what: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return what() }
     private func take(_ response: URLResponse?) {
         guard let h = response as? HTTPURLResponse else { return }
+        #if !canImport(FoundationNetworking)
+        // Apple's URLSession takes bytes that are no HTTP/1 for the body of an answer 200 without a header; every answer of a node has one
+        if h.allHeaderFields.isEmpty { locked { got.failure = .broke("an answer that is no HTTP") }; return }
+        #endif
         locked { got.take(status: h.statusCode) { h.value(forHTTPHeaderField: $0) } }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,

@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     container: ubuntu:26.04   # OpenSSL 3.5 (ML-DSA-44): the runner's own Ubuntu has an older one
     steps:
+      - name: git, before the checkout (without it the checkout is no repository, and the comparison below has nothing to compare with)
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
       - uses: actions/checkout@v4
       - name: Dependencies
         run: |

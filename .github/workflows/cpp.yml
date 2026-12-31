@@ -36,4 +36,6 @@ jobs:
           cmake --build build -- -k 0 > /tmp/build.log 2>&1 && exit 0
           tail -60 /tmp/build.log; grep -E 'error:|ld: |Undefined|referenced from' /tmp/build.log | sort -u | head -14 | sed 's/^/::error::/'; exit 1
       - name: Smoke test
-        run: ctest --test-dir build --output-on-failure
+        run: |
+          ctest --test-dir build --output-on-failure > /tmp/smoke.log 2>&1 && { tail -5 /tmp/smoke.log; exit 0; }
+          tail -80 /tmp/smoke.log; grep -E 'FAIL|rror|expected' /tmp/smoke.log | sort -u | head -9 | cut -c1-900 | sed 's/^/::error::/'; exit 1

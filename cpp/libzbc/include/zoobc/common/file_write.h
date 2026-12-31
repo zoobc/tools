@@ -17,6 +17,19 @@
 
 namespace zoobc {
 
+// Room for `bytes` in the open file, 0 or the reason there is none. macOS has no posix_fallocate: there the file is asked itself.
+inline int ReserveRoom(int fd, off_t bytes) {
+#ifdef __APPLE__
+    fstore_t want{};
+    want.fst_flags = F_ALLOCATEALL;
+    want.fst_posmode = F_PEOFPOSMODE;
+    want.fst_length = bytes;
+    return ::fcntl(fd, F_PREALLOCATE, &want) == -1 ? errno : 0;
+#else
+    return ::posix_fallocate(fd, 0, bytes);
+#endif
+}
+
 // Whether this process can write `bytes` more in `folder`, whose file system reports `space`. What is there for everybody is
 // room for anybody. The super-user has what a file system keeps back too (5 % of an ext4), but not everywhere it is reported
 // (a container's root, a full btrfs): that room is tried, with a file that is gone again before this returns.
@@ -28,7 +41,7 @@ inline bool HasRoom(const std::filesystem::path& folder, std::uintmax_t bytes, c
     if (fd < 0) return errno != ENOSPC && errno != EDQUOT;   // another reason is no full disk: whoever opens a file there next says it
     ::unlink(name.c_str());
     int refused;
-    do refused = ::posix_fallocate(fd, 0, static_cast<off_t>(bytes)); while (refused == EINTR);
+    do refused = ReserveRoom(fd, static_cast<off_t>(bytes)); while (refused == EINTR);
     ::close(fd);
     return refused != ENOSPC && refused != EDQUOT && refused != EFBIG;
 }
